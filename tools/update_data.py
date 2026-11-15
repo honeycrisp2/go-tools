@@ -160,6 +160,21 @@ def build(pv, gm):
                      idxs(p.get("fastMoves", [])), idxs(p.get("chargedMoves", [])), idxs(p.get("eliteMoves", [])),
                      flags])
 
+    # Evolutions between regular (non-Shadow, non-Mega) entries, by name. PvPoke lists them
+    # under "evolutions" and also via "parent" (Alolan Raichu is only linked from its side).
+    names = {p["speciesId"]: m[0] for p, m in zip(
+        (p for p in pv["pokemon"] if "teambuilderexclude" not in p.get("tags", []) and "duplicate" not in p["speciesId"]),
+        mons) if not m[9] & 3}
+    evos = {}
+    for p in pv["pokemon"]:
+        fam = p.get("family") or {}
+        links = [(p["speciesId"], e) for e in fam.get("evolutions", [])]
+        if fam.get("parent"):
+            links.append((fam["parent"], p["speciesId"]))
+        for a, b in links:
+            if a in names and b in names and names[b] not in evos.setdefault(names[a], []):
+                evos[names[a]].append(names[b])
+
     cpm = next(x["data"]["playerLevel"]["cpMultiplier"] for x in gm if "playerLevel" in x.get("data", {}))[:55]
     up = next(x["data"]["pokemonUpgrades"] for x in gm if x["templateId"] == "POKEMON_UPGRADE_SETTINGS")
     upgrade = {k: up[k] for k in ("stardustCost", "candyCost", "xlCandyCost", "shadowStardustMultiplier",
@@ -179,6 +194,8 @@ def build(pv, gm):
           "const MAX_MOVES = " + json.dumps(max_names) + ";\n"
           "// GMAX_MOVES: Pokémon name -> [G-Max move name, typeIndex]\n"
           "const GMAX_MOVES = " + json.dumps(gmax_out, ensure_ascii=False, separators=(",", ":")) + ";\n"
+          "// EVOS: Pokémon name -> names it evolves into (regular forms only)\n"
+          "const EVOS = " + json.dumps(evos, ensure_ascii=False, separators=(",", ":")) + ";\n"
           "const MOVES = " + json.dumps(moves_out, ensure_ascii=False, separators=(",", ":")) + ";\n"
           "const MONS = " + json.dumps(mons, ensure_ascii=False, separators=(",", ":")).replace('],["', '],\n["') + ";\n")
     return js, len(mons), len(moves_out), skipped

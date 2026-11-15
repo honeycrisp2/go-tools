@@ -35,6 +35,18 @@
   .bottombar .btnrow { margin-top: 8px; }
   .bottombar .big { flex: 1; }
   .legend-line { font-size: 12px; color: var(--muted); margin: 0 0 4px; }
+  .pvp-intro, .pvp-note { font-size: 13px; color: var(--muted); line-height: 1.45; margin: 0 0 8px; }
+  .pvp-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .pvp-row > span { font-size: 14px; width: 92px; flex: none; }
+  .pvp-go { width: 100%; margin: 8px 0; font-weight: 700; border-color: var(--accent) !important; color: var(--accent) !important; }
+  .pvp-sum { font-size: 14px; margin: 4px 0 8px; line-height: 1.45; }
+  .pvp-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+  .pvp-card .pc-head { display: flex; gap: 8px; align-items: flex-start; }
+  .pvp-card .pc-what { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; }
+  .pvp-card .pc-what b { display: block; }
+  .pvp-card .pc-names { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+  .pvp-card .pc-names summary { cursor: pointer; }
+  .pvp-card code { display: block; font-size: 11px; color: var(--muted); margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 </head>
 <body class="app">
@@ -59,6 +71,17 @@
         <input type="number" id="cpMax" placeholder="max" inputmode="numeric">
       </div>
     </div>
+    <div class="grp" id="pvp">
+      <h3>PvP clean-up <span class="hint">· transfer what can't be good for PvP, no scanning</span></h3>
+      <p class="pvp-intro">For every species (and what it evolves into), works out which IVs can reach the top
+        of the stat-product ranking, then gives you searches that only show Pokémon outside those IVs.</p>
+      <div class="pvp-row"><span>Leagues</span><div class="chips" id="pvpLeagues"></div></div>
+      <div class="pvp-row"><span>Keep the top</span><div class="chips" id="pvpTop"></div></div>
+      <div class="pvp-row"><span>Searches</span><div class="chips" id="pvpCount"></div></div>
+      <label class="chk"><input type="checkbox" id="pvpStars" checked> Keep 3★ and 4★ (raids, Master League)</label>
+      <button class="chip pvp-go" id="pvpGo">Build clean-up searches</button>
+      <div id="pvpOut"></div>
+    </div>
     <div class="grp"><h3>Saved searches</h3><ul class="saved" id="saved"></ul></div>
   </div></main>
 
@@ -73,6 +96,9 @@
   <div class="toast" id="toast"></div>
 
 <script src="types.js"></script>
+<script src="gamedata.js"></script>
+<script src="battle.js"></script>
+<script src="pvp.js"></script>
 <script>
 // join: how several "include" picks in one group combine. "or" → a,b   "and" → a&b
 const GROUPS = [
@@ -199,6 +225,89 @@ $("saved").addEventListener("click", e => {
     saved.splice(+d.dataset.del, 1); store.set("search-saved", saved); drawSaved();
   }
 });
+
+/* ---------- PvP clean-up ---------- */
+// Never transfer these, whatever their IVs.
+const PVP_PROTECT = ["favorite", "shiny", "lucky", "shadow", "purified", "legendary", "mythical", "ultra beasts",
+  "costume", "dynamax", "gigantamax", "locationbackground", "specialbackground", "xxl", "xxs"];
+// How many searches to split into: fewer = less pasting, but each keeps a bit more.
+const PVP_COUNTS = [1, 3, 5, 8, Infinity];
+const pvpOpts = Object.assign({ leagues: ["great", "ultra"], top: 1, count: 2, stars: true }, store.get("pvp-opts", {}));
+let pvpBuilt = false;
+
+function drawPvpControls() {
+  $("pvpLeagues").innerHTML = LEAGUES.map(L =>
+    `<button class="term" data-league="${L.id}" ${pvpOpts.leagues.includes(L.id) ? 'data-state="in"' : ""}>${L.name}</button>`).join("");
+  $("pvpTop").innerHTML = TOP_N.map((n, i) =>
+    `<button class="term" data-top="${i}" ${pvpOpts.top === i ? 'data-state="in"' : ""}>${n}</button>`).join("");
+  $("pvpCount").innerHTML = PVP_COUNTS.map((n, i) =>
+    `<button class="term" data-count="${i}" ${pvpOpts.count === i ? 'data-state="in"' : ""}>${n === Infinity ? "Exact" : n}</button>`).join("");
+  $("pvpStars").checked = pvpOpts.stars;
+}
+
+function protectTerms() {
+  return [...PVP_PROTECT, ...(pvpOpts.stars ? ["3*", "4*"] : [])].map(t => "!" + t).join("&");
+}
+
+function drawPvp() {
+  if (!pvpOpts.leagues.length) { $("pvpOut").innerHTML = `<p class="pvp-note">Pick at least one league.</p>`; return; }
+  const { groups, keepAll } = cleanupGroups(pvpOpts.leagues, pvpOpts.top, PVP_COUNTS[pvpOpts.count]);
+  if (!groups.length) {
+    $("pvpOut").innerHTML = `<p class="pvp-note">With these settings any IVs might be good for every species, so there's
+      nothing to transfer. Try more searches, a smaller “top”, or fewer leagues.</p>`;
+    return;
+  }
+  pvpStrings = groups.map(g => [dexList(g.dex), g.clause, protectTerms()].filter(Boolean).join("&"));
+  const leagues = LEAGUES.filter(L => pvpOpts.leagues.includes(L.id)).map(L => L.name).join(" / ");
+  $("pvpOut").innerHTML = `<p class="pvp-sum">${groups.length} search${groups.length === 1 ? "" : "es"}. Each one shows Pokémon whose IVs can't be in the
+      top ${TOP_N[pvpOpts.top]} for ${leagues} League, as themselves or anything they evolve into.
+      Paste one into GO, check the results and transfer.</p>` +
+    groups.map((g, i) => {
+      const names = g.names;
+      return `<div class="pvp-card"><div class="pc-head">
+        <div class="pc-what"><b>${g.clause ? "Transfer if " + esc(describeClause(g.clause)) : "Transfer any IVs (can't be used in these leagues)"}</b>
+          ${g.dex.length} species · transfers about ${Math.round(100 * (1 - g.kept))}% of random IVs</div>
+        <button class="chip" data-pvp="${i}">Copy</button></div>
+        <details class="pc-names"><summary>${esc(names.slice(0, 5).join(", "))}${names.length > 5 ? ` and ${names.length - 5} more` : ""}</summary>${esc(names.join(", "))}</details>
+        <code>${esc(pvpStrings[i])}</code></div>`;
+    }).join("") +
+    (keepAll.length ? `<p class="pvp-note">Not in any search, since any IVs might be good:
+      ${esc(keepAll.slice(0, 12).join(", "))}${keepAll.length > 12 ? ` and ${keepAll.length - 12} more` : ""}.</p>` : "") +
+    `<p class="pvp-note">Always kept: ${PVP_PROTECT.join(", ")}${pvpOpts.stars ? ", 3★, 4★" : ""}.
+      GO only shows IVs as bars (0 | 1–5 | 6–10 | 11–14 | 15), so some weak Pokémon stay, but none from the top
+      ${TOP_N[pvpOpts.top]} get through. Ranks are worked out up to level 50 and ignore Shadow forms, which are kept anyway.
+      Regional forms share a dex number with the regular form, so both are judged together.</p>`;
+}
+let pvpStrings = [];
+
+async function buildPvp() {
+  const btn = $("pvpGo");
+  btn.disabled = true;
+  await warmPvpCache(p => { btn.textContent = `Working… ${Math.round(p * 100)}%`; });
+  btn.textContent = "Build clean-up searches"; btn.disabled = false;
+  pvpBuilt = true;
+  drawPvp();
+}
+function pvpChanged() {
+  store.set("pvp-opts", pvpOpts);
+  drawPvpControls();
+  if (pvpBuilt) drawPvp();
+}
+$("pvp").addEventListener("click", e => {
+  const l = e.target.closest("[data-league]"), t = e.target.closest("[data-top]"), c = e.target.closest("[data-pvp]");
+  const n = e.target.closest("[data-count]");
+  if (n) { pvpOpts.count = +n.dataset.count; pvpChanged(); }
+  if (l) {
+    const id = l.dataset.league;
+    pvpOpts.leagues = pvpOpts.leagues.includes(id) ? pvpOpts.leagues.filter(x => x !== id) : [...pvpOpts.leagues, id];
+    pvpChanged();
+  }
+  if (t) { pvpOpts.top = +t.dataset.top; pvpChanged(); }
+  if (c) copy(pvpStrings[+c.dataset.pvp]);
+});
+$("pvpStars").addEventListener("change", e => { pvpOpts.stars = e.target.checked; pvpChanged(); });
+$("pvpGo").addEventListener("click", buildPvp);
+drawPvpControls();
 
 drawSaved();
 draw();
