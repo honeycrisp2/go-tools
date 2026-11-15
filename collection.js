@@ -313,9 +313,21 @@ function bestMine(bossMon, opts) {
   const boss = bossInfo(bossMon);
   const out = [];
   for (const r of recs) {
-    if (r.sh === 1 && !opts.shadow) continue;
+    if (r.sh === 1 && (!opts.shadow || opts.max)) continue;
     const p = prepareRecord(r);
-    if (!p) continue;
+    if (!p || (opts.max && !(p.m[9] & MAX_CAPABLE))) continue;
+    if (opts.max) {
+      // Exports don't say which are Gigantamax, so everything is ranked as Dynamax.
+      const best = bestMax(p.types, p.st.atk, boss, p.fastC, null);
+      if (!best) continue;
+      let tm = null;
+      if (!p.guessFast) {
+        const pot = bestMax(p.types, p.st.atk, boss, p.tmFast, null);
+        if (pot && pot.hit > best.hit * 1.05) tm = { ...pot, gain: pot.hit / best.hit - 1 };
+      }
+      out.push({ ...best, m: p.m, r, st: p.st, guessFast: p.guessFast, tm, score: maxScore(best, p.st) });
+      continue;
+    }
     const best = bestCycle(p.types, p.st.atk, boss, p.fastC, p.chC);
     if (!best) continue;
     // Could a regular TM do better? (Elite moves need an Elite TM, so they are not suggested.)

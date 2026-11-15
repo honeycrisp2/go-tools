@@ -57,11 +57,63 @@ function statsFor(m, level, ivA, ivD, ivS, shadow) {
     hp: Math.floor((m[5] + ivS) * c),
   };
 }
+// gamedata flags: 8 = can Dynamax, 16 = can Gigantamax (never set on Shadow or Mega entries).
+const MAX_CAPABLE = 8 | 16;
 const rankScore = (dps, st) => dps ** 4 * st.hp * st.def;
 
 // A typical raid boss that is weak (1.6×) to one attacking type and neutral to the rest.
 function typeBoss(type) {
   return { types: [], def: (200 + 15) * BOSS_CPM, mult: t => (t === type ? 1.6 : 1) };
+}
+
+/* ---------- Max battles (Dynamax / Gigantamax) ----------
+   Most of the damage comes from Max Moves. A Dynamax Pokémon's Max Move takes the type of its
+   fast move; a Gigantamax one uses its own G-Max move. Charged moves barely matter.
+   Powers are not in the game master; these are the in-game values for move levels 1-3.
+   We assume level 3 (fully upgraded). Ranking: Max Move damage weighs most, then fast-move
+   damage (it fills the Max Meter), then bulk, like raids. */
+const MAX_POWER = [250, 300, 350], GMAX_POWER = [350, 400, 450];
+const MAX_LEVEL = 3;
+
+function hitDamage(power, type, attTypes, atk, boss) {
+  const stab = attTypes.includes(type) ? 1.2 : 1;
+  const eff = boss.mult ? boss.mult(TYPES[type]) : 1.6 ** steps(TYPES[type], boss.types);
+  return Math.floor(0.5 * power * atk / boss.def * stab * eff) + 1;
+}
+
+// Best fast move for a Max battle. gmax = [name, type] uses that G-Max move instead of the fast move's type.
+// Returns { f, max: [name, type], hit (Max Move damage), fastDps, dps (hit, shown in the list) }.
+function bestMax(attTypes, atk, boss, fastList, gmax) {
+  let best = null;
+  for (const f of fastList) {
+    const [, ft, power, dur, fe] = MOVES[f];
+    if (fe <= 0) continue;
+    const max = gmax || [MAX_MOVES[ft], ft];
+    const hit = hitDamage((gmax ? GMAX_POWER : MAX_POWER)[MAX_LEVEL - 1], max[1], attTypes, atk, boss);
+    const fastDps = hitDamage(power, ft, attTypes, atk, boss) / (dur / 1000);
+    if (!best || hit > best.hit || (hit === best.hit && fastDps > best.fastDps)) best = { f, max, hit, fastDps, dps: hit };
+  }
+  return best;
+}
+const maxScore = (b, st) => b.hit ** 3 * b.fastDps * st.hp * st.def;
+
+// Overall best for a Max battle: every released Dynamax-capable Pokémon, level 40, perfect IVs.
+// Pokémon that can Gigantamax are listed twice: as a Dynamax and as a Gigantamax one.
+function bestOverallMax(bossMon, opts) {
+  const boss = bossInfo(bossMon);
+  const out = [];
+  for (const m of MONS) {
+    const [name, , types, , , , fast, , elite, flags] = m;
+    if (!(flags & 4) || !(flags & MAX_CAPABLE)) continue;
+    const fl = fast.filter(i => opts.elite || !elite.includes(i));
+    const st = statsFor(m, 40, 15, 15, 15, false);
+    for (const g of [flags & 8 ? null : undefined, flags & 16 ? GMAX_MOVES[name] : undefined]) {
+      if (g === undefined) continue;
+      const best = bestMax(types, st.atk, boss, fl, g);
+      if (best) out.push({ ...best, m, gmax: !!g, score: maxScore(best, st) });
+    }
+  }
+  return out.sort((x, y) => y.score - x.score);
 }
 
 // Stardust / candy / XL candy to power up from one level to another.
@@ -86,6 +138,7 @@ function bestOverall(bossMon, opts) {
   for (const m of MONS) {
     const [, , types, , , , fast, charged, elite, flags] = m;
     if (!(flags & 4)) continue;
+    if (opts.max && !(flags & MAX_CAPABLE)) continue;   // Max battles: Dynamax / Gigantamax only
     if ((flags & 1) && !opts.shadow) continue;
     if ((flags & 2) && !opts.mega) continue;
     const ok = i => opts.elite || !elite.includes(i);

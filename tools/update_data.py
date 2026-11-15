@@ -32,6 +32,77 @@ def fetch_json(url):
         return json.load(r)
 
 
+def max_battle_forms(gm):
+    """Which species/forms can Dynamax (8) or Gigantamax (16), from the game master.
+
+    Max battles are "bread" internally: pokemonExtendedSettings.breadOverrides lists
+    BREAD_MODE for Dynamax and BREAD_DOUGH_MODE(_2) for Gigantamax.
+    Returns {(dex, SPECIES, FORM_SUFFIX): flags}, with "" for the regular form.
+    """
+    out = {}
+    for x in gm:
+        s = x.get("data", {}).get("pokemonExtendedSettings")
+        m = re.match(r"EXTENDED_V(\d+)_POKEMON_", x["templateId"])
+        if not s or not m or "breadOverrides" not in s:
+            continue
+        modes = {o.get("breadMode") or "" for o in s["breadOverrides"]}
+        f = (8 if "BREAD_MODE" in modes else 0) | (16 if any(md.startswith("BREAD_DOUGH_MODE") for md in modes) else 0)
+        if not f:
+            continue
+        key = (int(m.group(1)), s["uniqueId"], form_suffix(s["uniqueId"], s.get("form")))
+        out[key] = out.get(key, 0) | f
+    return out
+
+
+def form_suffix(species, form):
+    form = (form or "").removeprefix(species + "_")
+    return "" if form == "NORMAL" else form
+
+
+def form_matches(p, species, form):
+    # PvPoke "meowth_alolan" -> suffix "ALOLAN"; game master form "ALOLA", so match on prefix.
+    sid = p["speciesId"].upper()
+    if not sid.startswith(species):
+        return False
+    suffix = sid.removeprefix(species).strip("_")
+    return form == suffix or bool(suffix and form and (form.startswith(suffix) or suffix.startswith(form)))
+
+
+def max_flags(p, max_forms):
+    flags = 0
+    for (dex, species, form), f in max_forms.items():
+        if dex == p["dex"] and form_matches(p, species, form):
+            flags |= f
+    return flags
+
+
+def max_move_name(vfx):
+    # "max_flare" -> "Max Flare", "gmax_stun_shock" -> "G-Max Stun Shock"
+    words = vfx.split("_")
+    name = " ".join(w.capitalize() for w in words[1:])
+    return ("G-Max" if words[0] == "gmax" else "Max") + " " + MAX_NAME_FIX.get(name, name)
+
+
+# Effect names the game master runs together, spelled as the game shows them
+MAX_NAME_FIX = {"Vinelash": "Vine Lash", "Goldrush": "Gold Rush", "Chistrike": "Chi Strike", "Drumsolo": "Drum Solo",
+                "Rapidflow": "Rapid Flow", "Oneblow": "One Blow", "Foamburst": "Foam Burst", "Voltcrash": "Volt Crash",
+                "Stonesurge": "Stonesurge", "Windrage": "Wind Rage", "Steelsurge": "Steelsurge"}
+
+
+def max_moves(gm):
+    """Max Move names by type (the type of the fast move picks it), and G-Max moves by species/form."""
+    by_id = {x["templateId"]: x["data"]["moveSettings"] for x in gm
+             if x["templateId"].startswith("VN_BM_") and "moveSettings" in x.get("data", {})}
+    data = {x["templateId"]: x["data"] for x in gm}
+    move = lambda mid: [max_move_name(by_id[mid]["vfxName"]), TYPES.index(by_id[mid]["pokemonType"].removeprefix("POKEMON_TYPE_").lower())]
+    names = [""] * len(TYPES)
+    for mp in data["BREAD_MOVE_MAPPING_SETTINGS"]["breadMoveMappings"]["mappings"]:
+        names[TYPES.index(mp["type"].removeprefix("POKEMON_TYPE_").lower())] = move(mp["move"])[0]
+    gmax = [(mp["pokemonId"], form_suffix(mp["pokemonId"], mp.get("form")), move(mp["move"]))
+            for mp in data["SOURDOUGH_MOVE_MAPPING_SETTINGS"]["sourdoughMoveMappingSettings"]["mappings"]]
+    return names, gmax
+
+
 def build(pv, gm):
     # PvE move stats keyed by the name in the template id, e.g. V0013_MOVE_WRAP -> WRAP
     pve = {}
@@ -64,12 +135,25 @@ def build(pv, gm):
     def idxs(lst):
         return [i for i in (move_index(mid) for mid in lst) if i is not None]
 
+    max_forms = max_battle_forms(gm)
+    max_names, gmax_moves = max_moves(gm)
+    gmax_out = {}
+
     mons = []
     for p in pv["pokemon"]:
         tags = p.get("tags", [])
         if "teambuilderexclude" in tags or "duplicate" in p["speciesId"]:
             continue
         flags = (1 if "shadow" in tags else 0) | (2 if "mega" in tags else 0) | (4 if p.get("released") else 0)
+        if not flags & 3:
+            flags |= max_flags(p, max_forms)
+        if flags & 16:
+            # the form's own G-Max move, else any of the species' (Butterfree's mapping has no form,
+            # plain "Toxtricity" in PvPoke has no form while the game master lists Amped / Low Key)
+            hits = [mv for sp, fm, mv in gmax_moves if form_matches(p, sp, fm)] or \
+                   [mv for sp, fm, mv in gmax_moves if p["speciesId"].upper().startswith(sp)]
+            if hits:
+                gmax_out[p["speciesName"]] = hits[0]
         s = p["baseStats"]
         mons.append([p["speciesName"], p["dex"], [TYPES.index(t) for t in p["types"] if t in TYPES],
                      s["atk"], s["def"], s["hp"],
@@ -86,11 +170,15 @@ def build(pv, gm):
           "// Pokémon/movesets: PvPoke gamemaster (github.com/pvpoke/pvpoke).\n"
           "// Raid move stats: PokeMiners game master (github.com/PokeMiners/game_masters).\n"
           "// MOVES: [name, typeIndex, power, durationMs, energy]   (energy < 0 = charged move cost)\n"
-          "// MONS:  [name, dex, [types], atk, def, hp, [fast], [charged], [elite], flags 1=shadow 2=mega 4=released]\n"
+          "// MONS:  [name, dex, [types], atk, def, hp, [fast], [charged], [elite], flags 1=shadow 2=mega 4=released 8=dynamax 16=gigantamax]\n"
           "// CPM: combat power multiplier for whole levels 1, 2, 3... (half levels are derived)\n"
           "const CPM = " + json.dumps(cpm) + ";\n"
           "// UPGRADE: power-up costs per level (each level = 2 power-ups); index 0 = level 1\n"
           "const UPGRADE = " + json.dumps(upgrade, separators=(",", ":")) + ";\n"
+          "// MAX_MOVES: Max Move name for each type (a Pokémon's fast move type picks its Max Move)\n"
+          "const MAX_MOVES = " + json.dumps(max_names) + ";\n"
+          "// GMAX_MOVES: Pokémon name -> [G-Max move name, typeIndex]\n"
+          "const GMAX_MOVES = " + json.dumps(gmax_out, ensure_ascii=False, separators=(",", ":")) + ";\n"
           "const MOVES = " + json.dumps(moves_out, ensure_ascii=False, separators=(",", ":")) + ";\n"
           "const MONS = " + json.dumps(mons, ensure_ascii=False, separators=(",", ":")).replace('],["', '],\n["') + ";\n")
     return js, len(mons), len(moves_out), skipped
