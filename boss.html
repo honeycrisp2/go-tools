@@ -63,6 +63,7 @@
   .atk .detail { grid-column: 2 / span 2; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
   .gone { margin-left: auto; font: inherit; font-size: 13px; color: var(--muted); background: none;
           border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; cursor: pointer; }
+  .gone + .gone { margin-left: 0; }
   .tm { color: var(--accent); font-weight: 600; white-space: nowrap; }
   .find { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
   .find span { font-size: 12px; color: var(--muted); line-height: 1.35; }
@@ -95,6 +96,7 @@
 <script src="gamedata.js"></script>
 <script src="battle.js"></script>
 <script src="collection.js"></script>
+<script src="editor.js"></script>
 <script>
 const main = document.getElementById("main");
 const q = document.getElementById("q");
@@ -211,12 +213,12 @@ function attackersHTML(boss) {
     return `<li><span class="rank">${k + 1}</span>
       <span class="who">${esc(baseName(r.mon))}${tagsHTML(r.mon, 0, r)}</span>
       <span class="dps">${dmgHTML(x)}</span>
-      <span class="detail">CP ${r.cp} · Lv ${r.lv} · ${iv}<button class="gone" data-hide="${esc(r.k)}" aria-label="I don't have this anymore">✕</button></span>
+      <span class="detail">CP ${r.cp} · Lv ${r.lv} · ${iv}<button class="gone" data-edit="${esc(r.k)}" aria-label="Fix this Pokémon">✎</button><button class="gone" data-hide="${esc(r.k)}" aria-label="I don't have this anymore">✕</button></span>
       <span class="moves">${movesHTML(x, x.guessFast, x.guessCh)}${tm}</span>
       <span class="bar" title="${pct}% of the best possible attacker"><span style="width:${pct}%"></span></span></li>`;
   }).join("") + `</ol>` + (mine.length > shown ? `<button class="chip more" id="more">Show more</button>` : "") +
   `<p class="note">Bar = how close each one is to the best possible attacker. “?” = not scanned, so assumed.
-    ✕ = you don't have it anymore (undo on <a href="my-pokemon.html">My Pokémon</a>).</p>`;
+    ✎ = fix what the scan got wrong. ✕ = you don't have it anymore (undo on <a href="my-pokemon.html">My Pokémon</a>).</p>`;
 }
 
 let findString = "";
@@ -299,6 +301,8 @@ main.addEventListener("click", e => {
   }
   const md = e.target.closest("button[data-mode]");
   if (md) { mode = md.dataset.mode; store.set("boss-mode", mode); shown = 15; redrawAttackers(); }
+  const ed = e.target.closest("button[data-edit]");
+  if (ed) { pokeEditor.open(ed.dataset.edit, redrawAttackers); return; }
   const h = e.target.closest("button[data-hide]");
   if (h) {
     const set = myStore.hidden(); set.set(h.dataset.hide, Date.now()); myStore.setHidden(set);

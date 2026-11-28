@@ -83,6 +83,7 @@
 <script src="gamedata.js"></script>
 <script src="battle.js"></script>
 <script src="collection.js"></script>
+<script src="editor.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -138,6 +139,8 @@ function tags(r) {
 const mv = (i, guessed) => `<span class="mv t-${TYPES[MOVES[i][1]].toLowerCase()}"><i></i>${esc(MOVES[i][0])}${guessed ? " ?" : ""}</span>`;
 const baseName = n => n.replace(/ \((Shadow|Mega[^)]*|Primal)\)/, "");
 const detail = r => `CP ${r.cp} · Lv ${r.lv} · ${r.iv ? r.iv.join("/") : "IVs ?"}`;
+// ✎ fix / ✕ gone buttons for one of your Pokémon (editor.js)
+const fixBtns = r => `<span class="pe-btns"><button data-edit="${esc(r.k)}" aria-label="Fix this Pokémon">✎</button><button data-gone="${esc(r.k)}" aria-label="I don't have this anymore">✕</button></span>`;
 
 /* ---------- Teams tab ---------- */
 function teamsHTML() {
@@ -171,7 +174,7 @@ function teamsHTML() {
         return `<li><span class="rank">${k + 1}</span>
           <span class="who">${esc(baseName(r.mon))}${tags(r)}</span>
           <span class="num">${pct}%<small>of best</small></span>
-          <span class="detail">${detail(r)} · ${x.dps.toFixed(1)} DPS</span>
+          <span class="detail">${detail(r)} · ${x.dps.toFixed(1)} DPS${fixBtns(r)}</span>
           <span class="moves">${mv(x.f, x.p.guessFast)}${mv(x.c, x.p.guessCh)}</span>
           <span class="bar"><span style="width:${pct}%"></span></span></li>`;
       }).join("")}</ol>` : `<p class="muted">You don't have any ${selType} attackers in your list.</p>`}
@@ -181,7 +184,7 @@ function teamsHTML() {
       <ol class="atk">${core.map((c, k) => `<li><span class="rank">${k + 1}</span>
         <span class="who">${esc(baseName(c.x.p.r.mon))}${tags(c.x.p.r)}</span>
         <span class="num">${c.types.length}<small>teams</small></span>
-        <span class="detail">${detail(c.x.p.r)}</span>
+        <span class="detail">${detail(c.x.p.r)}${fixBtns(c.x.p.r)}</span>
         <span class="moves">${c.types.map(t => pill(t)).join(" ")}</span></li>`).join("")}</ol>` : ""}`;
 }
 
@@ -221,7 +224,7 @@ function powerHTML() {
       return `<li><span class="rank">${k + 1}</span>
         <span class="who">${esc(baseName(r.mon))}${tags(r)}</span>
         <span class="num">+${Math.round(y.gain * 100)}%<small>DPS</small></span>
-        <span class="detail">${detail(r)} · ${pill(x.T)} #${y.oldRank}${y.newRank < y.oldRank ? ` → #${y.newRank}` : ""}</span>
+        <span class="detail">${detail(r)} · ${pill(x.T)} #${y.oldRank}${y.newRank < y.oldRank ? ` → #${y.newRank}` : ""}${fixBtns(r)}</span>
         <span class="extra"><span class="up">Lv ${r.lv} → ${target}</span>
           <span class="cost">· ${fmt(y.cost.dust)} dust · ${fmt(y.cost.candy)} candy${y.cost.xl ? ` · ${fmt(y.cost.xl)} XL` : ""}</span></span></li>`;
     }).join("")}</ol>` : `<p class="muted">All of your team Pokémon are already level ${target} or higher.</p>`}`;
@@ -257,7 +260,7 @@ function movesHTML() {
       return `<li><span class="rank">${k + 1}</span>
         <span class="who">${esc(baseName(r.mon))}${tags(r)}</span>
         <span class="num">+${Math.round(y.gain * 100)}%<small>DPS</small></span>
-        <span class="detail">${detail(r)} · ${pill(y.T)} #${y.oldRank} → #${y.newRank}</span>
+        <span class="detail">${detail(r)} · ${pill(y.T)} #${y.oldRank} → #${y.newRank}${fixBtns(r)}</span>
         <span class="moves">${mv(y.x.f, p.guessFast)}${mv(y.x.c, p.guessCh)}</span>
         <span class="extra"><span class="tm">${y.pick.kind} →</span> ${ch.join(" ")}</span></li>`;
     }).join("")}</ol>` : `<p class="muted">No big move upgrades found.</p>`}`;
@@ -285,9 +288,12 @@ function draw() {
   }
   $("main").innerHTML = filtersHTML() + (tab === "teams" ? teamsHTML() : tab === "power" ? powerHTML() : movesHTML()) +
     `<p class="intro" style="margin-top:14px">Estimates vs a typical raid boss weak to that type, no weather boost.
-      “?” = not scanned, so assumed. Max level 50 (best buddy not included).</p>`;
+      “?” = not scanned, so assumed. Max level 50 (best buddy not included).
+      ✎ = fix what the scan got wrong. ✕ = you don't have it anymore (undo on <a href="my-pokemon.html">My Pokémon</a>).</p>`;
 }
 function recompute() { R = analyse(); draw(); }
+// After a fix: work it all out again, keeping your place on the page.
+function refresh() { const y = scrollY; recompute(); scrollTo(0, y); }
 
 $("tabs").addEventListener("click", e => {
   const b = e.target.closest("[data-tab]"); if (!b) return;
@@ -300,6 +306,10 @@ $("main").addEventListener("click", async e => {
   if (g) { target = +g.dataset.target; store.set("inv-target", target); draw(); return; }
   const o = e.target.closest("[data-opt]");
   if (o) { opts[o.dataset.opt] = !opts[o.dataset.opt]; store.set("inv-opts", opts); $("main").innerHTML = `<div class="empty">Working it out…</div>`; setTimeout(recompute, 20); return; }
+  const ed = e.target.closest("[data-edit]");
+  if (ed) { pokeEditor.open(ed.dataset.edit, refresh); return; }
+  const gn = e.target.closest("[data-gone]");
+  if (gn) { pokeEditor.markGone(gn.dataset.gone, refresh); return; }
   const f = e.target.closest("[data-find]");
   if (f) {
     try { await navigator.clipboard.writeText(f.dataset.find); toast("Copied. Paste it into GO's search."); }

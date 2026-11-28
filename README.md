@@ -11,7 +11,7 @@ https://honeycrisp2.github.io/go-tools/
 | `search.html` | Build, save and copy Pokémon storage search strings, plus PvP clean-up searches |
 
 Everything is plain HTML/CSS/JS with no build step. Shared pieces: `styles.css`,
-`types.js` (type chart + helpers), `pvp.js` (PvP clean-up ranges), `gamedata.js` (generated), `sw.js` (offline cache),
+`types.js` (type chart + helpers), `editor.js` (pop-up for fixing one of your Pokémon), `pvp.js` (PvP clean-up ranges), `gamedata.js` (generated), `sw.js` (offline cache),
 `manifest.webmanifest` (install as an app).
 
 ## Updating the Pokémon / move data
