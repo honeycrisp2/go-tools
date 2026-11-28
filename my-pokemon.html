@@ -31,6 +31,27 @@
   .btnrow .chip { margin-top: 4px; }
   ol.steps { margin: 0 0 10px; padding-left: 20px; font-size: 14px; line-height: 1.6; }
   .danger { color: var(--nve) !important; border-color: var(--nve) !important; }
+  /* Review & fix */
+  .rfilter { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+  .rlist { list-style: none; padding: 0; margin: 0; }
+  .rlist > li { border-top: 1px solid var(--border); padding: 8px 0; }
+  .rrow { display: flex; gap: 8px; align-items: center; }
+  .rrow .rinfo { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; }
+  .rrow .rinfo small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .rlist li.gone .rinfo { opacity: .55; text-decoration: line-through; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 5px; padding: 1px 6px; margin-left: 4px;
+         background: var(--bg); border: 1px solid var(--border); color: var(--muted); vertical-align: 1px; }
+  .tag.warn { color: var(--nve); border-color: var(--nve); }
+  .tag.fix { color: var(--se); border-color: var(--se); }
+  .ed { background: var(--bg); border-radius: 12px; padding: 10px; margin-top: 8px; display: grid; gap: 8px; }
+  .ed label { font-size: 12px; color: var(--muted); display: grid; gap: 3px; }
+  .ed .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .ed .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .ed input[type="number"], .ed input[type="text"], .ed select { padding: 8px 10px; }
+  .ed .check { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+  .ed .hint { font-size: 12px; color: var(--muted); margin: 0; }
+  .ed .hint.warn { color: var(--nve); }
+  .ed button.big { padding: 9px 14px; font-size: 15px; }
 </style>
 </head>
 <body>
@@ -41,6 +62,15 @@
 
   <main class="page">
     <div class="card" id="summary"></div>
+
+    <div class="card" id="review" hidden>
+      <h2>Review &amp; fix</h2>
+      <p>Fix anything the scanner got wrong, or mark Pokémon you no longer have as gone. Your fixes are used everywhere
+        and are kept when you import again, until you scan that Pokémon again (then the new scan wins).</p>
+      <input type="search" id="rq" placeholder="Search, e.g. chandelure" autocomplete="off">
+      <div class="rfilter" id="rfilter"></div>
+      <ul class="rlist" id="rlist"></ul>
+    </div>
 
     <div class="card">
       <h2>Import from Poke Genie or Calcy IV</h2>
@@ -74,13 +104,13 @@
 
     <div class="card">
       <h2>Marked as gone</h2>
-      <p>Tap <b>✕</b> on any of your Pokémon in Boss Lookup to hide it here.</p>
+      <p>Tap <b>✕</b> on any of your Pokémon in Boss Lookup, or <b>I don't have this</b> under Review &amp; fix, to hide it here.</p>
       <div id="hidden"></div>
     </div>
 
     <div class="card">
       <h2>Backup &amp; other devices</h2>
-      <p>Save everything (your Pokémon, hidden list, settings) to a file, then load it on another phone or browser.</p>
+      <p>Save everything (your Pokémon, fixes, hidden list, settings) to a file, then load it on another phone or browser.</p>
       <div class="btnrow">
         <button class="chip" id="export">⬇ Save backup</button>
         <label class="chip" style="cursor:pointer">⬆ Load backup<input type="file" id="backup" accept=".json,application/json" style="display:none"></label>
@@ -153,7 +183,7 @@ async function doImport(e, merge) {
     $("importMsg").innerHTML = `<span class="err">${esc(err.message)}</span>`;
   }
   e.target.value = "";
-  drawSummary(); drawHidden();
+  drawSummary(); drawHidden(); drawReview();
 }
 $("csvReplace").addEventListener("change", e => doImport(e, false));
 $("csvMerge").addEventListener("change", e => doImport(e, true));
@@ -166,7 +196,7 @@ $("hidden").addEventListener("click", e => {
   if (e.target.id === "unhideAll") h.clear();
   else if (e.target.dataset.unhide) h.delete(e.target.dataset.unhide);
   else return;
-  myStore.setHidden(h); drawHidden(); drawSummary();
+  myStore.setHidden(h); drawHidden(); drawSummary(); drawReview();
 });
 
 $("export").addEventListener("click", () => {
@@ -182,15 +212,231 @@ $("backup").addEventListener("change", async e => {
   catch (err) { $("backupMsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
   e.target.value = "";
   $("cutoff").value = String(myStore.cutoffDays());
-  drawSummary(); drawHidden();
+  drawSummary(); drawHidden(); drawReview();
 });
 $("clear").addEventListener("click", () => {
   if (!confirm("Delete your imported Pokémon and hidden list from this device? This can't be undone.")) return;
   myStore.clear(); myStore.setHidden(new Set());
-  drawSummary(); drawHidden();
+  drawSummary(); drawHidden(); drawReview();
 });
 
-drawSummary(); drawHidden();
+/* ---------- Review & fix ---------- */
+const BASE_NAMES = MONS.filter(m => !(m[9] & 3)).map(m => m[0]);
+const SH_LABEL = { 1: "Shadow", 2: "Purified" };
+const FILTERS = [["all", "All"], ["info", "Missing info"], ["dup", "Possible duplicates"], ["edited", "Fixed"], ["gone", "Gone"]];
+let rFilter = "all", rShown = 40, openKey = null;
+document.body.insertAdjacentHTML("beforeend",
+  `<datalist id="monNames">${BASE_NAMES.map(x => `<option value="${esc(x)}">`).join("")}</datalist>`);
+
+// Every saved Pokémon with your fixes applied, plus what the review list needs to know about it.
+function reviewRows() {
+  const data = myStore.load();
+  if (!data) return [];
+  const hidden = myStore.hidden(), edits = myStore.edits();
+  const rows = data.records.map(raw => ({ raw, r: withEdits(raw, edits), gone: isGone(raw, hidden) }));
+  const dups = findDuplicates(rows.filter(x => !x.gone).map(x => x.r));
+  for (const x of rows) {
+    x.dup = dups.get(x.raw.k);
+    x.missing = [!x.r.iv && "no IVs", !x.r.fast && "no fast move", !x.r.ch.length && "no charged move"].filter(Boolean);
+  }
+  return rows;
+}
+
+function drawReview() {
+  const data = myStore.load();
+  $("review").hidden = !data;
+  if (!data) return;
+  const all = reviewRows();
+  const count = { all: all.length, info: 0, dup: 0, edited: 0, gone: 0 };
+  for (const x of all) {
+    if (x.missing.length && !x.gone) count.info++;
+    if (x.dup) count.dup++;
+    if (x.r.edited) count.edited++;
+    if (x.gone) count.gone++;
+  }
+  $("rfilter").innerHTML = FILTERS.map(([id, label]) =>
+    `<button class="chip" data-rf="${id}" aria-pressed="${rFilter === id}">${label} ${n(count[id])}</button>`).join("");
+  const q = nrm($("rq").value);
+  const rows = all.filter(x =>
+    (rFilter === "all" || (rFilter === "info" && x.missing.length && !x.gone) || (rFilter === "dup" && x.dup) ||
+     (rFilter === "edited" && x.r.edited) || (rFilter === "gone" && x.gone)) &&
+    (!q || nrm(x.r.mon + (SH_LABEL[x.r.sh] || "")).includes(q)));
+  rows.sort((a, b) => a.r.mon.localeCompare(b.r.mon) || a.r.sh - b.r.sh || b.r.cp - a.r.cp);
+  // Keep the one you're editing in view even if your fix moves it out of the filter.
+  if (openKey && !rows.some(x => x.raw.k === openKey)) {
+    const o = all.find(x => x.raw.k === openKey);
+    if (o) rows.unshift(o);
+  }
+  const more = rows.length - rShown;
+  $("rlist").innerHTML = rows.length
+    ? rows.slice(0, rShown).map(rowHTML).join("") +
+      (more > 0 ? `<li><button class="chip" id="rmore">Show ${Math.min(more, 40)} more of ${n(more)}</button></li>` : "")
+    : `<li class="muted" style="font-size:14px">Nothing here.</li>`;
+}
+
+function rowHTML(x) {
+  const { r } = x;
+  const tags = [
+    SH_LABEL[r.sh] && `<span class="tag">${SH_LABEL[r.sh]}</span>`,
+    r.lu && `<span class="tag">Lucky</span>`,
+    r.edited && `<span class="tag fix">Fixed</span>`,
+    x.gone && `<span class="tag">Gone</span>`,
+    ...x.missing.map(m => `<span class="tag warn">${m}</span>`),
+  ].filter(Boolean).join("");
+  const moves = [r.fast, ...r.ch].filter(Boolean).join(" · ") || "moves unknown";
+  const open = openKey === x.raw.k;
+  return `<li class="${x.gone ? "gone" : ""}" data-k="${esc(x.raw.k)}">
+    <div class="rrow">
+      <div class="rinfo"><b>${esc(r.mon)}</b>${tags}
+        <small>CP ${n(r.cp)} · ${r.iv ? r.iv.join("/") : "IVs ?"} · level ${r.lv} · ${esc(moves)}</small>
+        <small>Scanned ${esc(r.scan || "?")}${r.cat ? " · caught " + esc(r.cat) : ""}${x.dup ? ` · <span style="color:var(--accent)">${esc(x.dup)}</span>` : ""}</small>
+      </div>
+      <button class="chip" data-act="${open ? "close" : "open"}">${open ? "Close" : "Edit"}</button>
+    </div>
+    ${open ? editorHTML(x) : ""}
+  </li>`;
+}
+
+function moveOptions(list, cur) {
+  const names = list.map(i => MOVES[i][0]);
+  if (cur && !names.some(nm => moveNorm(nm) === moveNorm(cur))) names.unshift(cur);
+  return `<option value="">Unknown</option>` + names.map(nm =>
+    `<option ${moveNorm(nm) === moveNorm(cur || "") ? "selected" : ""}>${esc(nm)}</option>`).join("");
+}
+
+// The edit form. `r` may be a draft (species changed but not saved yet).
+function editorHTML(x, r = x.r) {
+  const m = MONS[MON_INDEX.get(r.mon)];
+  const fastPool = m ? m[6] : [], chPool = m ? m[7] : [];
+  const iv = r.iv || ["", "", ""];
+  const calc = cpOf(r.mon, r.lv, r.iv);
+  const cpHint = !m ? `<p class="hint warn">Unknown Pokémon name.</p>`
+    : calc == null ? `<p class="hint">Enter all three IVs to check the CP.</p>`
+    : calc === r.cp ? `<p class="hint">✓ Level ${r.lv} with these IVs gives CP ${n(calc)}.</p>`
+    : `<p class="hint warn">Level ${r.lv} with these IVs gives CP ${n(calc)}, not ${n(r.cp)}.
+        <button class="chip" type="button" data-act="fitlv">Set level from CP</button></p>`;
+  return `<form class="ed" data-k="${esc(x.raw.k)}">
+    <label>Pokémon<input type="text" name="mon" list="monNames" value="${esc(r.mon)}" autocomplete="off"></label>
+    <div class="row2">
+      <label>Shadow / Purified<select name="sh">${["Normal", "Shadow", "Purified"].map((l, i) =>
+        `<option value="${i}" ${+r.sh === i ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="check" style="align-self:end"><input type="checkbox" name="lu" ${r.lu ? "checked" : ""}> Lucky</label>
+    </div>
+    <div class="row3">${["Attack", "Defense", "HP"].map((l, i) =>
+      `<label>${l} IV<input type="number" name="iv${i}" min="0" max="15" inputmode="numeric" value="${iv[i]}" placeholder="?"></label>`).join("")}</div>
+    <div class="row2">
+      <label>CP<input type="number" name="cp" min="10" inputmode="numeric" value="${r.cp}"></label>
+      <label>Level<input type="number" name="lv" min="1" max="51" step="0.5" inputmode="decimal" value="${r.lv}"></label>
+    </div>
+    <div class="cphint">${cpHint}</div>
+    <label>Fast move<select name="fast">${moveOptions(fastPool, r.fast)}</select></label>
+    <div class="row2">
+      <label>Charged move<select name="ch0">${moveOptions(chPool, r.ch[0])}</select></label>
+      <label>Second charged move<select name="ch1">${moveOptions(chPool, r.ch[1])}</select></label>
+    </div>
+    <div class="btnrow">
+      <button class="big" type="submit">Save fix</button>
+      ${x.r.edited ? `<button class="chip" type="button" data-act="undo">Undo my fixes</button>` : ""}
+      <button class="chip ${x.gone ? "" : "danger"}" type="button" data-act="${x.gone ? "restore" : "gone"}">${x.gone ? "Restore" : "I don't have this"}</button>
+      ${x.dup && !x.gone ? `<button class="chip" type="button" data-act="keeponly">Keep this, hide its duplicates</button>` : ""}
+    </div>
+  </form>`;
+}
+
+// Read the form into a record-shaped draft.
+function readForm(f) {
+  const v = name => f.elements[name].value.trim();
+  const ivs = [0, 1, 2].map(i => v("iv" + i));
+  return {
+    mon: v("mon"), sh: +v("sh"), lu: f.elements.lu.checked ? 1 : 0,
+    iv: ivs.every(x => x !== "") ? ivs.map(x => Math.max(0, Math.min(15, Math.round(+x)))) : null,
+    cp: Math.round(+v("cp")) || 0, lv: Math.max(1, Math.min(51, Math.round(+v("lv") * 2) / 2 || 1)),
+    fast: v("fast"), ch: [v("ch0"), v("ch1")].filter(Boolean),
+  };
+}
+
+// Highest level whose CP matches (powering up raises CP, so this finds where the Pokémon is now).
+function levelFromCp(mon, iv, cp) {
+  let best = null;
+  for (let lv = 1; lv <= 51; lv += 0.5) if (cpOf(mon, lv, iv) === cp) best = lv;
+  return best;
+}
+
+const findRow = k => reviewRows().find(x => x.raw.k === k);
+
+// Rebuild the form from a draft (e.g. a new species brings new move lists).
+function redrawEditor(f, draft) {
+  const x = findRow(f.dataset.k);
+  f.outerHTML = editorHTML(x, { ...x.r, ...draft });
+}
+
+$("review").addEventListener("input", e => {
+  if (e.target.id === "rq") { rShown = 40; drawReview(); return; }
+  const f = e.target.form;
+  if (!f) return;
+  const draft = readForm(f), name = e.target.name;
+  if (name === "mon") {
+    if (MON_INDEX.has(draft.mon)) redrawEditor(f, draft);   // otherwise still typing
+  } else if (["iv0", "iv1", "iv2", "cp", "lv", "sh"].includes(name)) {
+    // Only the CP check changes, so the field being typed in keeps its focus.
+    const x = findRow(f.dataset.k);
+    const tmp = document.createElement("div");
+    tmp.innerHTML = editorHTML(x, { ...x.r, ...draft });
+    f.querySelector(".cphint").innerHTML = tmp.querySelector(".cphint").innerHTML;
+  }
+});
+
+$("review").addEventListener("submit", e => {
+  e.preventDefault();
+  const f = e.target, x = findRow(f.dataset.k), draft = readForm(f);
+  if (!MON_INDEX.has(draft.mon)) { alert("Pick a Pokémon from the list."); return; }
+  // Only store what differs from the scan.
+  const changed = {};
+  for (const key of ["mon", "sh", "lu", "iv", "cp", "lv", "fast", "ch"])
+    if (JSON.stringify(draft[key]) !== JSON.stringify(x.raw[key] ?? (key === "ch" ? [] : key === "iv" ? null : "")))
+      changed[key] = draft[key];
+  const edits = myStore.edits();
+  if (Object.keys(changed).length) edits.set(x.raw.k, { at: Date.now(), f: changed });
+  else edits.delete(x.raw.k);
+  myStore.setEdits(edits);
+  openKey = null; drawReview(); drawSummary();
+});
+
+$("review").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.rf) { rFilter = b.dataset.rf; rShown = 40; openKey = null; drawReview(); return; }
+  if (b.id === "rmore") { rShown += 40; drawReview(); return; }
+  const act = b.dataset.act;
+  const li = b.closest("li[data-k]");
+  if (!act || !li) return;
+  const k = li.dataset.k;
+  if (act === "open") { openKey = k; drawReview(); return; }
+  if (act === "close") { openKey = null; drawReview(); return; }
+  if (act === "fitlv") {
+    const f = b.closest("form"), d = readForm(f), lv = levelFromCp(d.mon, d.iv, d.cp);
+    if (lv == null) { alert(`No level gives CP ${d.cp} with ${d.iv.join("/")} IVs. The IVs or the Pokémon may be wrong.`); return; }
+    redrawEditor(f, { ...d, lv });
+    return;
+  }
+  const hidden = myStore.hidden();
+  if (act === "undo") { const ed = myStore.edits(); ed.delete(k); myStore.setEdits(ed); }
+  else if (act === "gone") { hidden.set(k, Date.now()); openKey = null; }
+  else if (act === "restore") hidden.delete(k);
+  else if (act === "keeponly") {
+    const rows = reviewRows(), me = rows.find(x => x.raw.k === k);
+    const others = rows.filter(x => x.raw.k !== k && !x.gone && x.dup && x.r.mon === me.r.mon && x.r.sh === me.r.sh &&
+      (!x.r.iv || !me.r.iv || x.r.iv.join() === me.r.iv.join()));
+    if (!others.length) return;
+    if (!confirm(`Mark ${others.length} other ${me.r.mon} as gone? You can restore them later.`)) return;
+    for (const o of others) hidden.set(o.raw.k, Date.now());
+    openKey = null;
+  }
+  myStore.setHidden(hidden);
+  drawReview(); drawSummary(); drawHidden();
+});
+
+drawSummary(); drawHidden(); drawReview();
 </script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // "My Pokémon": import a Poke Genie CSV, clean it up, keep it on this device only.
 // Needs types.js, gamedata.js and battle.js loaded first.
 
-const MY_KEY = "my-pokemon", HIDDEN_KEY = "my-hidden", CUTOFF_KEY = "my-cutoff";
+const MY_KEY = "my-pokemon", HIDDEN_KEY = "my-hidden", CUTOFF_KEY = "my-cutoff", EDIT_KEY = "my-edits";
 const nrm = s => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /* ---------- CSV ---------- */
@@ -229,8 +229,8 @@ const myStore = {
                                 noMoves: records.filter(r => !r.fast && !r.ch.length).length });
   },
   exportBackup() {
-    return JSON.stringify({ app: "go-tools", version: 2, my: store.get(MY_KEY, null),
-                            hidden: [...this.hidden()], cutoff: this.cutoffDays() });
+    return JSON.stringify({ app: "go-tools", version: 3, my: store.get(MY_KEY, null),
+                            hidden: [...this.hidden()], cutoff: this.cutoffDays(), edits: [...this.edits()] });
   },
   importBackup(text) {
     const b = JSON.parse(text);
@@ -238,12 +238,16 @@ const myStore = {
     try { localStorage.setItem("gotools:" + MY_KEY, JSON.stringify(b.my)); }
     catch { throw new Error("Not enough storage space on this device."); }
     this.setHidden(toHiddenMap(b.hidden)); this.setCutoffDays(b.cutoff || 0);
+    this.setEdits(new Map(b.edits || []));
     myCache = undefined;
   },
-  clear() { try { localStorage.removeItem("gotools:" + MY_KEY); } catch {} myCache = undefined; },
+  clear() { try { localStorage.removeItem("gotools:" + MY_KEY); } catch {} myCache = undefined; this.setEdits(new Map()); },
   // Hidden = Map(key -> when it was marked gone). Scanning it again later brings it back.
   hidden() { return toHiddenMap(store.get(HIDDEN_KEY, [])); },
   setHidden(map) { store.set(HIDDEN_KEY, [...map]); },
+  // Your fixes: Map(key -> { at: when, f: { changed fields } }). Scanning it again later replaces them.
+  edits() { return new Map(store.get(EDIT_KEY, [])); },
+  setEdits(map) { store.set(EDIT_KEY, [...map]); },
   cutoffDays() { return store.get(CUTOFF_KEY, 0); },
   setCutoffDays(d) { store.set(CUTOFF_KEY, d); },
 };
@@ -263,18 +267,57 @@ const groupKey = r => {
   return p.join("|");
 };
 
+// A record with your fixes applied (unless it has been scanned again since you made them).
+// The key (r.k) never changes, so hiding and rescans still find it.
+function withEdits(r, edits) {
+  const e = edits.get(r.k);
+  return e && e.at >= scanTime(r) ? { ...r, ...e.f, edited: true } : r;
+}
+const isGone = (r, hidden) => hidden.has(r.k) && hidden.get(r.k) >= scanTime(r);
+
 // Records currently in play: not marked gone (unless rescanned since), and scanned recently enough.
 function activeRecords() {
   const data = myStore.load();
   if (!data) return null;
-  const hidden = myStore.hidden();
+  const hidden = myStore.hidden(), edits = myStore.edits();
   const days = myStore.cutoffDays();
   const since = days ? Date.now() - days * 864e5 : 0;
-  return data.records.filter(r => {
-    const t = scanTime(r);
-    if (hidden.has(r.k) && hidden.get(r.k) >= t) return false;
-    return !since || t >= since;
-  });
+  return data.records.filter(r => !isGone(r, hidden) && (!since || scanTime(r) >= since)).map(r => withEdits(r, edits));
+}
+
+// CP from stats, the way the game works it out.
+function cpOf(mon, lv, iv) {
+  const m = MONS[MON_INDEX.get(mon)];
+  if (!m || !iv) return null;
+  const c = cpmAt(lv);
+  return Math.max(10, Math.floor((m[3] + iv[0]) * Math.sqrt((m[4] + iv[1]) * (m[5] + iv[2])) * c * c / 10));
+}
+
+// Possible duplicates among the given records: Map(key -> reason).
+//  - the same species, Shadow/Purified state and IVs more than once (often a catch date or gender
+//    the scanner read differently), or
+//  - a scan without IVs, when an appraised one of the same species has at least that CP and was
+//    scanned later (usually the same Pokémon, scanned again after powering it up).
+function findDuplicates(recs) {
+  const out = new Map(), byIv = new Map(), bySpecies = new Map();
+  for (const r of recs) {
+    const sp = r.mon + "|" + r.sh;
+    if (!bySpecies.has(sp)) bySpecies.set(sp, []);
+    bySpecies.get(sp).push(r);
+    if (!r.iv) continue;
+    const k = sp + "|" + r.iv.join("/");
+    if (!byIv.has(k)) byIv.set(k, []);
+    byIv.get(k).push(r);
+  }
+  for (const list of byIv.values())
+    if (list.length > 1) for (const r of list) out.set(r.k, `${list.length} with the same IVs`);
+  for (const list of bySpecies.values())
+    for (const r of list) {
+      if (r.iv) continue;
+      const later = list.find(o => o.iv && o.cp >= r.cp && scanTime(o) > scanTime(r));
+      if (later) out.set(r.k, `No IVs; maybe an older scan of the CP ${later.cp} one`);
+    }
+  return out;
 }
 
 /* ---------- Rank your own Pokémon against a boss ---------- */
