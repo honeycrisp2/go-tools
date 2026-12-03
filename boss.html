@@ -333,7 +333,10 @@ recentsEl.addEventListener("click", e => {
 });
 
 drawRecents();
-showHome();
+// boss.html?mon=Name opens that Pokémon directly (used by the Dual-Type Calculator).
+const linked = new URLSearchParams(location.search).get("mon");
+const linkedI = linked ? MONS.findIndex(m => m[0] === linked) : -1;
+if (linkedI >= 0) showBoss(linkedI); else showHome();
 </script>
 </body>
 </html>

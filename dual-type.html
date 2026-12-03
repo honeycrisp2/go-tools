@@ -21,6 +21,23 @@
   .sel-line .pill { font-size: 14px; padding: 4px 10px; }
   .sel-line button { margin-left: auto; }
   .empty { padding: 24px 12px; text-align: center; color: var(--muted); }
+  .searchwrap { margin-bottom: 10px; }
+  .sel-line .who { font-weight: 700; }
+  .results { list-style: none; margin: 0 -12px; padding: 0; border-top: 1px solid var(--border); }
+  .results button {
+    display: flex; width: 100%; align-items: center; gap: 8px; text-align: left;
+    font: inherit; font-size: 15px; color: var(--text);
+    background: var(--surface); border: 0; border-bottom: 1px solid var(--border);
+    padding: 10px 12px; cursor: pointer;
+  }
+  .results .dex { color: var(--muted); font-size: 12px; width: 40px; flex: none; }
+  .results .name { flex: 1; min-width: 0; }
+  .results .pill { font-size: 11px; }
+  .list-h { display: flex; align-items: baseline; gap: 8px; }
+  .list-h .muted { font-size: 13px; font-weight: 400; }
+  .sub-h { font-size: 13px; color: var(--muted); font-weight: 600; margin: 12px 0 6px; }
+  .more { width: 100%; margin-top: 8px; }
+  .boss-link { display: inline-block; margin: 2px 0 6px; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -35,28 +52,129 @@
   </div>
 
   <main class="page">
+    <div class="searchwrap">
+      <input type="search" id="q" placeholder="Search Pokémon (e.g. mega gengar)" autocomplete="off" enterkeyhint="search">
+    </div>
     <div class="sel-line" id="selLine"></div>
     <div id="out"></div>
   </main>
 
 <script src="types.js"></script>
+<script src="gamedata.js"></script>
 <script>
 const grid = document.getElementById("grid");
 const out = document.getElementById("out");
 const selLine = document.getElementById("selLine");
+const q = document.getElementById("q");
+const norm = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const words = s => norm(s).split(/[^a-z0-9]+/).filter(Boolean);
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+const typesOf = m => m[2].map(i => TYPES[i]);
+
+// Everything except Shadow duplicates (a Shadow has the same types as the normal one).
+const ALL = MONS.map((m, i) => ({ i, m, w: words(m[0]), released: m[9] & 4 })).filter(b => !(b.m[9] & 1));
+const byName = new Map(ALL.map(b => [b.m[0], b]));
+
+// Bosses people look up most for raids: legendaries, mythicals, Ultra Beasts, Megas and Primals.
+const POPULAR = [
+  "Rayquaza (Mega)", "Groudon (Primal)", "Kyogre (Primal)", "Mewtwo", "Mewtwo (Mega X)", "Mewtwo (Mega Y)",
+  "Dialga (Origin)", "Palkia (Origin)", "Giratina (Origin)", "Giratina (Altered)", "Rayquaza", "Groudon", "Kyogre",
+  "Dialga", "Palkia", "Reshiram", "Zekrom", "Kyurem (Black)", "Kyurem (White)", "Kyurem",
+  "Necrozma (Dusk Mane)", "Necrozma (Dawn Wings)", "Necrozma", "Solgaleo", "Lunala",
+  "Zacian (Crowned Sword)", "Zamazenta (Crowned Shield)", "Zacian (Hero)", "Zamazenta (Hero)", "Eternatus",
+  "Xerneas", "Yveltal", "Lugia", "Ho-Oh", "Darkrai", "Heatran", "Regigigas", "Cresselia",
+  "Landorus (Therian)", "Thundurus (Therian)", "Tornadus (Therian)", "Enamorus (Therian)",
+  "Landorus (Incarnate)", "Thundurus (Incarnate)", "Tornadus (Incarnate)", "Enamorus (Incarnate)",
+  "Terrakion", "Cobalion", "Virizion", "Keldeo (Ordinary)", "Genesect", "Deoxys (Attack)", "Deoxys",
+  "Zygarde (Complete Forme)", "Regieleki", "Regidrago", "Regirock", "Regice", "Registeel",
+  "Latios (Mega)", "Latias (Mega)", "Latios", "Latias", "Raikou", "Entei", "Suicune",
+  "Zapdos", "Moltres", "Articuno", "Zapdos (Galarian)", "Moltres (Galarian)", "Articuno (Galarian)",
+  "Tapu Koko", "Tapu Lele", "Tapu Bulu", "Tapu Fini",
+  "Nihilego", "Buzzwole", "Pheromosa", "Xurkitree", "Celesteela", "Kartana", "Guzzlord", "Stakataka", "Blacephalon",
+  "Gengar (Mega)", "Charizard (Mega Y)", "Charizard (Mega X)", "Garchomp (Mega)", "Salamence (Mega)",
+  "Tyranitar (Mega)", "Metagross (Mega)", "Lucario (Mega)", "Gardevoir (Mega)", "Diancie (Mega)",
+  "Dragonite (Mega)", "Chandelure (Mega)",
+].map(n => byName.get(n)).filter(Boolean);
+
 let picked = store.get("dual-picked", []).filter(t => TYPES.includes(t)).slice(0, 2);
+let chosen = store.get("dual-mon", null);   // name of the Pokémon picked from search, if any
+if (chosen && !byName.has(chosen)) chosen = null;
+let shown = 30;
 
 grid.innerHTML = TYPES.map(t =>
   `<button class="type-btn t-${t.toLowerCase()}" data-t="${t}" aria-pressed="false">${t}</button>`).join("");
 
+const rowHTML = b =>
+  `<li><button data-i="${b.i}"><span class="dex">#${b.m[1]}</span><span class="name">${esc(b.m[0])}</span>${typesOf(b.m).map(t => pill(t)).join(" ")}</button></li>`;
+const listHTML = list => list.length ? `<ul class="results">${list.map(rowHTML).join("")}</ul>` : "";
+
+function search(text) {
+  const qw = words(text);
+  if (!qw.length) return [];
+  if (qw.length === 1 && /^\d+$/.test(qw[0])) return ALL.filter(b => b.m[1] === +qw[0]);
+  const hits = ALL.filter(b => qw.every(x => b.w.some(w => w.startsWith(x))));
+  return hits.sort((a, b) =>
+    (b.w[0].startsWith(qw[0]) - a.w[0].startsWith(qw[0])) || (b.released - a.released) || (a.m[1] - b.m[1])
+  ).slice(0, 50);
+}
+
+// Released Pokémon with exactly these types (any order). With one type: pure ones first, then dual.
+function withTypes(types) {
+  const has = b => types.every(t => typesOf(b.m).includes(t));
+  const list = ALL.filter(b => b.released && has(b));
+  if (types.length === 2) return { exact: list.filter(b => b.m[2].length === 2), dual: [] };
+  return { exact: list.filter(b => b.m[2].length === 1), dual: list.filter(b => b.m[2].length === 2) };
+}
+
+function monsHTML(types) {
+  const { exact, dual } = withTypes(types);
+  const all = [...exact, ...dual];
+  const label = types.length === 2 ? types.join(" / ") : types[0];
+  let h = `<h3 class="mu-h list-h">Pokémon with this typing <span class="muted">${all.length}</span></h3>`;
+  if (!all.length) return h + `<p class="muted">No released Pokémon are ${esc(label)}.</p>`;
+  let left = shown;
+  const part = (title, list) => {
+    if (!list.length || left <= 0) return "";
+    const s = list.slice(0, left); left -= s.length;
+    return (title ? `<div class="sub-h">${title} (${list.length})</div>` : "") + listHTML(s);
+  };
+  if (types.length === 2) h += part("", exact);
+  else h += part(`Pure ${esc(label)}`, exact) + part(`${esc(label)} + another type`, dual);
+  if (all.length > shown) h += `<button class="chip more" id="more">Show more (${all.length - shown} left)</button>`;
+  return h;
+}
+
+function homeHTML() {
+  return `<h3 class="mu-h">Popular raid bosses</h3>${listHTML(POPULAR)}`;
+}
+
 function draw() {
   grid.querySelectorAll(".type-btn").forEach(b => b.setAttribute("aria-pressed", picked.includes(b.dataset.t)));
+  const text = q.value.trim();
+  if (text) {
+    selLine.innerHTML = "";
+    const list = search(text);
+    out.innerHTML = list.length ? listHTML(list) : `<div class="empty">No Pokémon match “${esc(text)}”.</div>`;
+    return;
+  }
+  const mon = chosen && byName.get(chosen);
   selLine.innerHTML = picked.length
-    ? picked.map(t => pill(t)).join(`<span class="muted">+</span>`) + `<button class="chip" id="clear">Clear</button>`
-    : `<span class="muted">Pick one or two defending types</span>`;
-  out.innerHTML = picked.length ? matchupHTML(picked)
-    : `<div class="empty">Tap the defender's types above to see what beats it.</div>`;
+    ? (mon ? `<span class="who">${esc(mon.m[0])}</span>` : "") +
+      picked.map(t => pill(t)).join(`<span class="muted">+</span>`) + `<button class="chip" id="clear">Clear</button>`
+    : `<span class="muted">Pick one or two defending types, or a Pokémon below</span>`;
+  out.innerHTML = picked.length
+    ? (mon ? `<a class="boss-link" href="boss.html?mon=${encodeURIComponent(mon.m[0])}">Best attackers in Boss Lookup →</a>` : "") +
+      matchupHTML(picked) + monsHTML(picked)
+    : homeHTML();
   store.set("dual-picked", picked);
+  store.set("dual-mon", chosen);
+}
+
+function pickMon(i) {
+  const m = MONS[i];
+  picked = typesOf(m); chosen = m[0]; shown = 30;
+  q.value = ""; q.blur();
+  draw(); scrollTo(0, 0);
 }
 
 grid.addEventListener("click", e => {
@@ -64,9 +182,19 @@ grid.addEventListener("click", e => {
   const t = b.dataset.t;
   if (picked.includes(t)) picked = picked.filter(x => x !== t);
   else picked = [...picked, t].slice(-2);   // a third pick replaces the oldest
+  chosen = null; shown = 30; q.value = "";
   draw();
 });
-selLine.addEventListener("click", e => { if (e.target.id === "clear") { picked = []; draw(); } });
+selLine.addEventListener("click", e => { if (e.target.id === "clear") { picked = []; chosen = null; shown = 30; draw(); } });
+out.addEventListener("click", e => {
+  const b = e.target.closest("button[data-i]");
+  if (b) return pickMon(+b.dataset.i);
+  if (e.target.id === "more") { shown += 30; draw(); }
+});
+q.addEventListener("input", draw);
+q.addEventListener("keydown", e => {
+  if (e.key === "Enter") { const r = search(q.value); if (r.length) pickMon(r[0].i); }
+});
 
 draw();
 </script>
