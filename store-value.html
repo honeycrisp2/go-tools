@@ -276,7 +276,8 @@ function importBlocks(blocks) {
 
 /* ---------- Bookmarklet (runs on the store page, in the user's own signed-in browser) ----------
    The store marks each product card with data-testid="sku-card.container-…"; each bundled item is an
-   icon (its name in the img alt) with a quantity. If the layout changes and no cards are marked,
+   icon (its name in the img alt) with a quantity. On phones a single-item card has no item list, only a
+   lone quantity next to the picture, so that quantity goes with the card's name. If the layout changes and no cards are marked,
    guessCards() finds prices and takes the biggest box around each that holds only that price.
    No // comments inside: on phones the code is pasted into an address bar, which drops line breaks. */
 function bookmarklet(target) {
@@ -289,6 +290,9 @@ function bookmarklet(target) {
       var name = ((img && img.alt) || "").trim(), qty = ((q ? q.innerText : it.innerText) || "").trim();
       if (name) lines.push(name + (/^\d[\d,.]*$/.test(qty) ? " x" + qty : ""));
     });
+    var qs = card.querySelectorAll('[data-testid="sku-card.media.bundled-items-list.item-quantity"]');
+    var q1 = qs.length === 1 ? qs[0].innerText.trim() : "";
+    if (lines.length === 1 && n && !/\+/.test(lines[0]) && /^\d[\d,.]*$/.test(q1)) lines.push(lines[0] + " x" + q1);
     var sub = tid(card, "tag-sub-title");
     if (sub) lines.push(sub.innerText);
     lines.push(pr ? pr.innerText.replace(/\s+/g, " ") : "");
