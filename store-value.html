@@ -722,6 +722,8 @@ function bundlesHTML() {
       <button class="chip" id="addBtn">+ Add a bundle</button></div>
     ${sharedLine()}
     ${importedAt ? `<p class="intro">Last imported ${new Date(importedAt).toLocaleString()}. Daily bundles change at midnight.</p>` : ""}
+    ${bundles.some(b => b.src === "store") ? `<p class="intro">Import look wrong?
+      <button class="linkbtn" id="clearImport">Clear my import</button>${sharedOn() ? " to go back to the standard store bundles" : ""}.</p>` : ""}
     ${ign.length ? `<div class="ignored"><span class="muted">Don't care about:</span>${ign.map(id =>
       `<button class="chip" data-ign="${id}" title="Count it again">${esc(ITEM[id].name)} ✕</button>`).join("")}</div>` : ""}
     ${list.length ? `<div class="row"><span class="muted" style="font-size:13px">Order:</span>
@@ -882,6 +884,18 @@ function render() {
   document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab === tab));
   $("main").innerHTML = tab === "coins" ? coinsHTML() : tab === "items" ? itemsHTML() : bundlesHTML();
 }
+// Drops everything the user imported (and shared bundles they edited, which are kept as imports),
+// so the standard store bundles show again. Bundles they added themselves, coin packs and prices stay.
+function clearImport() {
+  const n = bundles.filter(b => b.src === "store").length;
+  if (!confirm(`Remove the ${n} bundle${n === 1 ? "" : "s"} you imported or edited${sharedOn() ? " and show the standard store bundles again" : ""}?
+
+Bundles you added yourself, coin packs and item prices stay.`)) return;
+  bundles = bundles.filter(b => b.src !== "store");
+  importedAt = null;
+  save(); render();
+  toast(`Cleared ${n} imported bundle${n === 1 ? "" : "s"}`);
+}
 function toggleIgnore(id) {
   if (ignore.has(id)) { ignore.delete(id); toast(`Counting ${ITEM[id].name} again`); }
   else { ignore.add(id); toast(`Ignoring ${ITEM[id].name} in every bundle`); }
@@ -912,6 +926,7 @@ document.addEventListener("click", e => {
     save(); render();
   }
   else if (t.id === "unhide") { hidden.clear(); save(); render(); }
+  else if (t.id === "clearImport") clearImport();
   else if (t.id === "importBtn") openImport();
   else if (t.id === "addBtn") openEdit(null);
   else if (t.id === "addPack") { packs.push({ coins: 0, price: 0 }); save(); render(); }
