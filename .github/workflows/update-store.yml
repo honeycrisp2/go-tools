@@ -1,0 +1,33 @@
+# Refreshes store-catalog.json (the Web Store's standard products, for Store Value) once a day
+# and commits it when the products change. Run it by hand from the Actions tab too.
+name: Update store catalog
+
+on:
+  schedule:
+    - cron: "23 10 * * *"   # daily, 10:23 UTC (early morning in the US)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-store
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools/update_store.py
+      - name: Commit if changed
+        run: |
+          git add store-catalog.json
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh store catalog"
+          git push

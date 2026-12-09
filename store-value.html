@@ -101,7 +101,7 @@ const STORE_URL = "https://store.pokemongo.com/";
 
 /* ---------- Saved state ---------- */
 let tab = store.get("sv-tab", "bundles");
-let bundles = store.get("sv-bundles", []);      // {id, name, price, priceIn: "money"|"coins", items: [{id, qty}], unknown: [text], src: "store"|"manual"}
+let bundles = store.get("sv-bundles", []);      // {id, sku?, name, price, priceIn: "money"|"coins", items: [{id, qty}], unknown: [text], src: "store"|"manual", edited?}
 let packs = store.get("sv-packs", DEFAULT_PACKS); // {coins, price} in the user's currency
 let cur = store.get("sv-cur", "USD");
 let rateSel = store.get("sv-rate", "best");      // "best" or the coins of one pack
@@ -118,6 +118,7 @@ const save = () => {
   store.set("sv-bundles", bundles); store.set("sv-packs", packs); store.set("sv-cur", cur);
   store.set("sv-rate", rateSel); store.set("sv-sort", sortBy); store.set("sv-per", per);store.set("sv-ignore", [...ignore]);
   store.set("sv-prices", prices); store.set("sv-alias", alias); store.set("sv-imported", importedAt);
+  store.set("sv-hidden", [...hidden]);
 };
 
 /* ---------- Money ---------- */
@@ -270,18 +271,44 @@ function blocksFromText(text) {
   return out;
 }
 
+/* ---------- Store catalog ----------
+   The store page carries its whole catalog as data (__NEXT_DATA__), with exact quantities and the game's
+   own item ids. The bookmarklet and tools/update_store.py both send products in this shape:
+   { sku, name, cat, price, currency, orig, items: [[gameItemId, qty, name]], coins } */
+const GAME = Object.fromEntries(ITEMS.flatMap(i => (i.game || []).map(g => [g, i.id])));
+function gameItem(gid, name) {
+  if (GAME[gid]) return GAME[gid];
+  if (/^BADGE_EVENT_|^ITEM_(EVENT|GLOBAL_EVENT|EVERGREEN)_TICKET|^ITEM_TICKET_/.test(gid)) return "ticket";   // GO Pass or event ticket
+  if (/^ITEM_EVENT_PASS_POINT_/.test(gid)) return "passranks";
+  return name ? matchItem(name) : null;   // new item: try its name, or what the user taught for it
+}
+// One catalog product → the same shape parseBlock gives for a card's text.
+function skuToBlock(s) {
+  const items = [], unknown = [];
+  for (const [gid, qty, name] of s.items || []) {
+    const id = gameItem(gid, name);
+    if (id) items.push({ id, qty }); else unknown.push(`${name || gid} x${qty}`);
+  }
+  if (s.coins) items.push({ id: "coins", qty: s.coins });
+  const inCoins = s.currency === "POKECOIN";
+  return { sku: s.sku, name: s.name || s.sku, items: mergeItems(items), unknown, priceIn: inCoins ? "coins" : "money",
+           price: s.price > 0 ? { amount: s.price, code: inCoins ? "" : s.currency || "" } : null };
+}
+const newId = () => Math.random().toString(36).slice(2, 9);
+const toBundle = (b, src) => ({ id: newId(), sku: b.sku, name: b.name, price: b.price.amount, priceIn: b.priceIn || "money",
+                                items: b.items, unknown: b.unknown, src });
+
 function importBlocks(blocks) {
   const newPacks = [], newBundles = [], codes = {};
   const seen = new Set();
   for (const b of blocks) {
     if (!b.price) continue;
-    const key = norm(b.name) + "|" + b.price.amount;
+    const key = b.sku || norm(b.name) + "|" + b.price.amount;
     if (seen.has(key)) continue;
     seen.add(key);
-    codes[b.price.code] = (codes[b.price.code] || 0) + 1;
-    if (b.items.length === 1 && b.items[0].id === "coins") newPacks.push({ coins: b.items[0].qty, price: b.price.amount });
-    else newBundles.push({ id: Math.random().toString(36).slice(2, 9), name: b.name, price: b.price.amount, priceIn: "money",
-                           items: b.items, unknown: b.unknown, src: "store" });
+    if (b.priceIn !== "coins") codes[b.price.code] = (codes[b.price.code] || 0) + 1;
+    if (b.items.length === 1 && b.items[0].id === "coins" && b.priceIn !== "coins") newPacks.push({ coins: b.items[0].qty, price: b.price.amount });
+    else newBundles.push(toBundle(b, "store"));
   }
   if (!newPacks.length && !newBundles.length) return null;
   const code = Object.entries(codes).sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -295,14 +322,31 @@ function importBlocks(blocks) {
 }
 
 /* ---------- Bookmarklet (runs on the store page, in the user's own signed-in browser) ----------
-   The store marks each product card with data-testid="sku-card.container-…"; each bundled item is an
-   icon (its name in the img alt) with a quantity. On phones a single-item card has no item list, only a
-   lone quantity next to the picture, so that quantity goes with the card's name. If the layout changes and no cards are marked,
-   guessCards() finds prices and takes the biggest box around each that holds only that price.
+   First it reads the catalog data the page carries. Product cards on screen (data-testid="sku-card.container-…",
+   with data-sku-id) are read as text only when the data doesn't list them, e.g. personal deals loaded later.
+   On a card, each bundled item is an icon (its name in the img alt) with a quantity. On phones a single-item
+   card has no item list, only a lone quantity next to the picture, so that quantity goes with the card's name.
+   If the layout changes and no cards are marked, guessCards() finds prices and takes the biggest box around
+   each that holds only that price.
    No // comments inside: on phones the code is pasted into an address bar, which drops line breaks. */
 function bookmarklet(target) {
-  var cards = [], tid = function (el, id) { return el.querySelector('[data-testid="sku-card.' + id + '"]'); };
+  var skus = [], have = {}, cards = [], tid = function (el, id) { return el.querySelector('[data-testid="sku-card.' + id + '"]'); };
+  try {
+    JSON.parse(document.getElementById("__NEXT_DATA__").textContent).props.pageProps.catalog.webstoreCategories.forEach(function (c) {
+      if (c.category === "DEFAULT") return;
+      (c.items || []).forEach(function (s) {
+        if (have[s.skuId]) return;
+        have[s.skuId] = 1;
+        var pr = (s.price || [])[0] || {}, coin = (s.bundledCurrency || []).filter(function (x) { return x.currency === "POKECOIN"; })[0];
+        skus.push({ sku: s.skuId, name: s.localizedName, cat: c.category, price: pr.priceE6 / 1e6, currency: pr.currency,
+          orig: ((pr.priceMetaData || {}).originalPriceE6 || pr.priceE6) / 1e6, coins: coin ? coin.quantity : 0,
+          items: (s.bundledItem || []).map(function (b) { return [b.itemId, b.quantity, b.localizedName]; }) });
+      });
+    });
+  } catch (e) {}
   document.querySelectorAll('[data-testid^="sku-card.container"]').forEach(function (card) {
+    var id = card.getAttribute("data-sku-id");
+    if (id && have[id]) return;
     var lines = [], n = tid(card, "name"), pr = tid(card, "cta.price-with-or-without-discount");
     lines.push(n ? n.innerText.trim() : "");
     card.querySelectorAll('[data-testid="sku-card.media.bundled-items-list.item"]').forEach(function (it) {
@@ -316,10 +360,10 @@ function bookmarklet(target) {
     var sub = tid(card, "tag-sub-title");
     if (sub) lines.push(sub.innerText);
     lines.push(pr ? pr.innerText.replace(/\s+/g, " ") : "");
-    cards.push(lines.join("\n"));
+    cards.push({ sku: id, text: lines.join("\n") });
   });
-  if (!cards.length) cards = guessCards();
-  var data = JSON.stringify({ v: 1, cards: cards, all: (document.body.innerText || "").slice(0, 30000) });
+  if (!skus.length && !cards.length) cards = guessCards();
+  var data = JSON.stringify({ v: 2, skus: skus, cards: cards, all: skus.length ? "" : (document.body.innerText || "").slice(0, 30000) });
   var url = target + "#import=" + encodeURIComponent(data);
   if (!window.open(url, "_blank")) location.href = url;
 
@@ -349,10 +393,55 @@ function bookmarklet(target) {
 const pageURL = location.origin + location.pathname;
 const bookmarkletHref = "javascript:" + encodeURIComponent(`(${bookmarklet.toString()})(${JSON.stringify(pageURL)})`);
 
+// v1 payloads (older bookmarks) have cards as plain text; v2 adds catalog products and cards as { sku, text }.
 function importFromPayload(p) {
-  const blocks = (p.cards || []).map(t => parseBlock(t.split(/\r?\n/))).filter(Boolean);
-  // Product cards first; the whole page's text only if no card had a price.
+  const blocks = (p.skus || []).map(skuToBlock);
+  for (const c of p.cards || []) {
+    const b = parseBlock((typeof c === "string" ? c : c.text || "").split(/\r?\n/));
+    if (b) { if (c.sku) b.sku = c.sku; blocks.push(b); }
+  }
+  // Catalog products and cards first; the whole page's text only if none had a price.
   return importBlocks(blocks.some(b => b.price) ? blocks : blocksFromText(p.all || ""));
+}
+
+/* ---------- Shared catalog (store-catalog.json) ----------
+   tools/update_store.py saves the signed-out store's products every day, so everyone sees the standard
+   bundles without importing. The user's own imports and edits win, matched by sku:
+   - an imported product newer than the shared file replaces the shared one;
+   - one the user edited (b.edited) always does; removing a shared one hides its sku (hidden). */
+let shared = null;   // { updated, currency, bundles }
+const hidden = new Set(store.get("sv-hidden", []));
+async function loadShared() {
+  try {
+    const r = await fetch("store-catalog.json", { cache: "no-cache" });
+    if (!r.ok) return;
+    const c = await r.json();
+    const bundles = c.skus.map(skuToBlock).filter(b => b.price && !(b.items.length === 1 && b.items[0].id === "coins"))
+      .map(b => ({ ...toBundle(b, "shared"), id: "s:" + b.sku }));
+    shared = { updated: c.updated, currency: c.currency, bundles };
+    render();
+  } catch {}
+}
+const sharedOn = () => !!shared && shared.currency === cur;
+const sharedSkus = () => new Set(sharedOn() ? shared.bundles.map(b => b.sku) : []);
+function allBundles() {
+  if (!sharedOn()) return bundles;
+  const inShared = sharedSkus();
+  const old = b => b.src === "store" && !b.edited && inShared.has(b.sku) && (!importedAt || importedAt < shared.updated);
+  const mine = bundles.filter(b => !old(b));
+  const nameKey = b => norm(b.name) + "|" + b.price;   // imports from older bookmarks have no sku
+  const mineKeys = new Set(mine.flatMap(b => [b.sku, nameKey(b)]).filter(Boolean));
+  return [...mine, ...shared.bundles.filter(b => !mineKeys.has(b.sku) && !mineKeys.has(nameKey(b)) && !hidden.has(b.sku))];
+}
+// The user's own copy of a bundle, made from the shared one the first time they change it.
+function own(id) {
+  const b = bundles.find(x => x.id === id);
+  if (b) return b;
+  const s = shared?.bundles.find(x => x.id === id);
+  if (!s) return null;
+  const copy = { ...JSON.parse(JSON.stringify(s)), id: newId(), src: "store", edited: true };
+  bundles.push(copy);
+  return copy;
 }
 
 /* ---------- GO Passes ----------
@@ -548,7 +637,7 @@ function passHTML(b, v) {
     ${body}</div>`;
 }
 function openPassPaste(id) {
-  const b = bundles.find(x => x.id === id);
+  const b = allBundles().find(x => x.id === id);
   const key = passKey(b.name) || norm(b.name).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
   const title = key.replace(/\b\w/g, c => c.toUpperCase());
   dlg.innerHTML = `<form class="pe-form" method="dialog">
@@ -593,7 +682,7 @@ function bundleHTML(b) {
       <button data-ign="${it.id}">${ign ? "Count it" : "Don't care"}</button></li>`;
   }).join("");
   return `<div class="bundle ${v.ratio >= 1.05 && v.coins ? "good" : ""}">
-    <div class="b-top"><div class="b-name">${esc(b.name)}<small>${b.src === "manual" ? "Added by you" : "From the store"}</small></div>${verdict}</div>
+    <div class="b-top"><div class="b-name">${esc(b.name)}<small>${sourceLabel(b)}</small></div>${verdict}</div>
     <div class="b-nums">
       <div><b>${money(v.priceMoney)}</b><span>${b.priceIn === "coins" ? `${coinFmt(b.price)} coins` : "price"}</span></div>
       <div><b>${money(v.worth)}</b><span>worth to you</span></div>
@@ -608,8 +697,22 @@ function bundleHTML(b) {
     <div class="b-foot"><button class="mini" data-edit="${b.id}">✎ Edit</button><button class="mini" data-del="${b.id}">✕ Remove</button></div>
   </div>`;
 }
+const shortDate = iso => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+function sourceLabel(b) {
+  if (b.src === "manual") return "Added by you";
+  if (b.src === "shared") return `From the store · ${shortDate(shared.updated)}`;
+  if (b.edited) return "From the store · edited by you";
+  return sharedOn() && b.sku && !sharedSkus().has(b.sku) ? "Just for you · from your import" : "From the store · your import";
+}
+function sharedLine() {
+  if (!shared) return "";
+  if (!sharedOn()) return `<p class="intro">Standard store bundles are shown for ${esc(shared.currency)} only. Import to see yours in ${esc(cur)}.</p>`;
+  const gone = [...hidden].filter(sku => shared.bundles.some(b => b.sku === sku)).length;
+  return `<p class="intro">Standard store bundles updated ${shortDate(shared.updated)}. Import while signed in to add your personal deals.
+    ${gone ? `<button class="linkbtn" id="unhide">Show ${gone} you removed</button>` : ""}</p>`;
+}
 function bundlesHTML() {
-  const list = [...bundles];
+  const list = [...allBundles()];
   if (sortBy === "value") list.sort((a, b) => valueOf(b).ratio - valueOf(a).ratio);
   const ign = [...ignore].filter(id => ITEM[id]);
   return `<p class="intro">What each Web Store bundle is worth in your currency: the items' in-game coin prices,
@@ -617,6 +720,7 @@ function bundlesHTML() {
     ${rateLine()}
     <div class="row"><button class="big" id="importBtn">⬇ Import from the store</button>
       <button class="chip" id="addBtn">+ Add a bundle</button></div>
+    ${sharedLine()}
     ${importedAt ? `<p class="intro">Last imported ${new Date(importedAt).toLocaleString()}. Daily bundles change at midnight.</p>` : ""}
     ${ign.length ? `<div class="ignored"><span class="muted">Don't care about:</span>${ign.map(id =>
       `<button class="chip" data-ign="${id}" title="Count it again">${esc(ITEM[id].name)} ✕</button>`).join("")}</div>` : ""}
@@ -715,8 +819,8 @@ function done(r) {
 const itemOptions = sel => `<option value="">Choose an item…</option>` +
   ITEMS.map(i => `<option value="${i.id}" ${i.id === sel ? "selected" : ""}>${esc(i.name)}</option>`).join("");
 function openEdit(id) {
-  const orig = bundles.find(b => b.id === id);
-  const b = orig ? JSON.parse(JSON.stringify(orig)) : { id: Math.random().toString(36).slice(2, 9), name: "", price: 0, priceIn: "money", items: [], unknown: [], src: "manual" };
+  const orig = allBundles().find(b => b.id === id);
+  const b = orig ? JSON.parse(JSON.stringify(orig)) : { id: newId(), name: "", price: 0, priceIn: "money", items: [], unknown: [], src: "manual" };
   const draw = () => {
     dlg.innerHTML = `<form class="pe-form" method="dialog" id="ef">
       <div class="pe-head"><div>${orig ? "Edit bundle" : "Add a bundle"}<small>Also handy for in-game boxes priced in coins.</small></div>
@@ -758,7 +862,9 @@ function openEdit(id) {
       sync();
       if (!b.name) { e.preventDefault(); $("eName").focus(); return; }
       b.items = mergeItems(b.items.filter(it => it.id));
-      if (orig) Object.assign(orig, b); else bundles.unshift(b);
+      if (b.src !== "manual") b.edited = true;   // keeps the user's version over the shared one
+      if (orig?.src === "shared") bundles.unshift({ ...b, id: newId(), src: "store" });
+      else if (orig) Object.assign(orig, b); else bundles.unshift(b);
       save(); render();
     };
   };
@@ -790,7 +896,11 @@ document.addEventListener("click", e => {
   else if (d.ign) toggleIgnore(d.ign);
   else if (d.edit) openEdit(d.edit);
   else if (d.passpaste) openPassPaste(d.passpaste);
-  else if (d.del) { bundles = bundles.filter(b => b.id !== d.del); save(); render(); }
+  else if (d.del) {
+    const b = allBundles().find(x => x.id === d.del);
+    if (b?.sku) hidden.add(b.sku);   // so the shared copy doesn't come back
+    bundles = bundles.filter(x => x.id !== d.del); save(); render();
+  }
   else if (d.sort) { sortBy = d.sort; save(); render(); }
   else if (d.per) { per = +d.per; save(); render(); }
   else if (d.use) { rateSel = d.use === "best" ? "best" : +d.use; save(); render(); }
@@ -801,6 +911,7 @@ document.addEventListener("click", e => {
     ids.forEach(id => all ? ignore.delete(id) : ignore.add(id));
     save(); render();
   }
+  else if (t.id === "unhide") { hidden.clear(); save(); render(); }
   else if (t.id === "importBtn") openImport();
   else if (t.id === "addBtn") openEdit(null);
   else if (t.id === "addPack") { packs.push({ coins: 0, price: 0 }); save(); render(); }
@@ -814,7 +925,7 @@ document.addEventListener("change", e => {
   else if (d.price) { const v = +t.value; if (v === ITEM[d.price].coins || t.value === "") delete prices[d.price]; else prices[d.price] = v; save(); render(); }
   else if (d.count) toggleIgnore(d.count);
   else if (d.passsel) {
-    const b = bundles.find(x => x.id === d.passsel);
+    const b = own(d.passsel);
     if (t.value) b.pass = t.value; else delete b.pass;
     save(); render();
   }
@@ -830,6 +941,7 @@ if (location.hash.startsWith("#import=")) {
   render();
   toast(r ? `Imported ${r.bundles} bundles${r.packs ? ` and ${r.packs} coin packs` : ""}` : "Couldn't find any deals on that page");
 } else render();
+loadShared();
 </script>
 </body>
 </html>
