@@ -619,7 +619,7 @@ function passHTML(b, v) {
       const est = i.src === "est" && prices[r.id] == null ? ` <span class="est">≈</span>` : "";
       return `<li class="${ign ? "ign" : ""}"><span class="n"><span class="q">${r.qty.toLocaleString()}×</span>${rewardName(r)}${est}${bulkNote(r.id, r.qty)}</span>
         <span class="v">${c ? `${coinFmt(c)} coins · ${money(c * pc)}` : "—"}</span>
-        <button data-ign="${r.id}">${ign ? "Count it" : "Don't care"}</button></li>`;
+        <button data-ign="${r.id}">${ign ? "Count it" : "Ignore"}</button></li>`;
     }).join("");
     body = `<p class="intro" style="margin:6px 0">Deluxe rewards up to rank <b>${pi.to}</b>${bonus && pi.to > pi.reach
         ? ` (you get to ${pi.reach}, +${bonus} from this bundle, which also unlocks free rewards for ranks ${pi.reach + 1}–${pi.to})` : ""}:
@@ -679,7 +679,7 @@ function bundleHTML(b) {
     const est = i.src === "est" && prices[it.id] == null ? ` <span class="est">≈</span>` : "";
     return `<li class="${ign ? "ign" : ""}"><span class="n"><span class="q">${it.qty.toLocaleString()}×</span>${esc(i.name)}${est}${bulkNote(it.id, it.qty)}</span>
       <span class="v">${c ? `${coinFmt(c)} coins · ${money(c * pc)}` : v.pass && (it.id === "ticket" || it.id === "passranks") ? "see pass below" : "no price"}</span>
-      <button data-ign="${it.id}">${ign ? "Count it" : "Don't care"}</button></li>`;
+      <button data-ign="${it.id}">${ign ? "Count it" : "Ignore"}</button></li>`;
   }).join("");
   return `<div class="bundle ${v.ratio >= 1.05 && v.coins ? "good" : ""}">
     <div class="b-top"><div class="b-name">${esc(b.name)}<small>${sourceLabel(b)}</small></div>${verdict}</div>
@@ -690,7 +690,7 @@ function bundleHTML(b) {
     </div>
     ${b.items.length ? `<ul class="items">${rows}</ul>` : `<p class="warn">No items recognised yet. Tap Edit to add what's inside.</p>`}
     ${isPassBundle(b) || b.pass === "none" ? passHTML(b, v) : ""}
-    ${v.ignoredCoins ? `<p class="intro" style="margin:6px 0 0">Not counting ${money(v.ignoredCoins * pc)} of items you don't care about.</p>` : ""}
+    ${v.ignoredCoins ? `<p class="intro" style="margin:6px 0 0">Not counting ${money(v.ignoredCoins * pc)} of ignored items.</p>` : ""}
     ${v.guessed ? `<p class="intro" style="margin:4px 0 0">≈ = not sold for coins in-game, so its price is a guess. Change it on the Items tab.</p>` : ""}
     ${v.unpriced.length ? `<p class="warn">No coin price for ${esc(v.unpriced.join(", "))}. Set one on the Items tab.</p>` : ""}
     ${b.unknown?.length ? `<p class="warn">${b.unknown.length} line${b.unknown.length > 1 ? "s" : ""} not recognised. Tap Edit to say what ${b.unknown.length > 1 ? "they are" : "it is"}.</p>` : ""}
@@ -716,7 +716,7 @@ function bundlesHTML() {
   if (sortBy === "value") list.sort((a, b) => valueOf(b).ratio - valueOf(a).ratio);
   const ign = [...ignore].filter(id => ITEM[id]);
   return `<p class="intro">What each Web Store bundle is worth in your currency: the items' in-game coin prices,
-      paid for with coins at your coin pack's rate. Items you mark <b>Don't care</b> count as worth nothing, in every bundle.</p>
+      paid for with coins at your coin pack's rate. Items you <b>Ignore</b> count as worth nothing, in every bundle.</p>
     ${rateLine()}
     <div class="row"><button class="big" id="importBtn">⬇ Import from the store</button>
       <button class="chip" id="addBtn">+ Add a bundle</button></div>
@@ -724,7 +724,7 @@ function bundlesHTML() {
     ${importedAt ? `<p class="intro">Last imported ${new Date(importedAt).toLocaleString()}. Daily bundles change at midnight.</p>` : ""}
     ${bundles.some(b => b.src === "store") ? `<p class="intro">Import look wrong?
       <button class="linkbtn" id="clearImport">Clear my import</button>${sharedOn() ? " to go back to the standard store bundles" : ""}.</p>` : ""}
-    ${ign.length ? `<div class="ignored"><span class="muted">Don't care about:</span>${ign.map(id =>
+    ${ign.length ? `<div class="ignored"><span class="muted">Ignoring:</span>${ign.map(id =>
       `<button class="chip" data-ign="${id}" title="Count it again">${esc(ITEM[id].name)} ✕</button>`).join("")}</div>` : ""}
     ${list.length ? `<div class="row"><span class="muted" style="font-size:13px">Order:</span>
         <button class="chip" data-sort="value" aria-pressed="${sortBy === "value"}">Best value first</button>
@@ -765,7 +765,7 @@ function itemsHTML() {
       Items the shop also sells in bulk (8 Lucky Eggs for 500) are valued at the cheapest packs for a bundle's amount;
       type your own price to use it flat instead.
       <span class="est">≈</span> = not sold for coins, so it's a guess: change it to what it's worth to you.
-      Untick anything you don't care about and it counts as worth nothing in every bundle.</p>
+      Untick anything to ignore it: it counts as worth nothing in every bundle.</p>
     <div class="row">${groups.map(g => {
       const ids = ITEMS.filter(i => i.group === g).map(i => i.id);
       const all = ids.every(id => ignore.has(id));
