@@ -102,13 +102,14 @@ let packs = store.get("sv-packs", DEFAULT_PACKS); // {coins, price} in the user'
 let cur = store.get("sv-cur", "USD");
 let rateSel = store.get("sv-rate", "best");      // "best" or the coins of one pack
 let sortBy = store.get("sv-sort", "value");
+let per = store.get("sv-per", 1);                // show coin prices per 1 or per 100 coins
 const ignore = new Set(store.get("sv-ignore", []));
 let prices = store.get("sv-prices", {});         // item id → coins, the user's own price
 let alias = store.get("sv-alias", {});           // text the store used → item id, taught by the user
 let importedAt = store.get("sv-imported", null);
 const save = () => {
   store.set("sv-bundles", bundles); store.set("sv-packs", packs); store.set("sv-cur", cur);
-  store.set("sv-rate", rateSel); store.set("sv-sort", sortBy); store.set("sv-ignore", [...ignore]);
+  store.set("sv-rate", rateSel); store.set("sv-sort", sortBy); store.set("sv-per", per);store.set("sv-ignore", [...ignore]);
   store.set("sv-prices", prices); store.set("sv-alias", alias); store.set("sv-imported", importedAt);
 };
 
@@ -129,7 +130,9 @@ function chosenPack() {
   const pick = ps.find(p => p.coins === rateSel);
   return pick || ps.reduce((a, b) => (b.price / b.coins < a.price / a.coins ? b : a));
 }
-const perCoin = () => { const p = chosenPack(); return p ? p.price / p.coins : 0; };
+// A pack's coin price, per coin (4 decimals) or per 100 coins (normal money format).
+const rateMoney = p => per === 100 ? money(p.price / p.coins * 100) : money(p.price / p.coins, 4);
+const perCoin = () =>{ const p = chosenPack(); return p ? p.price / p.coins : 0; };
 
 /* ---------- Reading store text ---------- */
 const norm = s => String(s).toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ").trim();
@@ -343,7 +346,7 @@ function valueOf(b) {
 function rateLine() {
   const p = chosenPack();
   if (!p) return `<div class="rate">Add your coin pack prices on the <button class="linkbtn" data-tab="coins">PokéCoins</button> tab first.</div>`;
-  return `<div class="rate">1 PokéCoin = <b>${money(p.price / p.coins, 4)}</b> (from the ${coinFmt(p.coins)} coin pack at ${money(p.price)}) ·
+  return `<div class="rate">${per === 100 ? "100 PokéCoins" : "1 PokéCoin"} = <b>${rateMoney(p)}</b> (from the ${coinFmt(p.coins)} coin pack at ${money(p.price)}) ·
     <button class="linkbtn" data-tab="coins">change</button></div>`;
 }
 function bundleHTML(b) {
@@ -403,10 +406,13 @@ function coinsHTML() {
   return `<p class="intro">Coin pack prices set what one PokéCoin is worth to you. Importing from the store fills these in
       with your own prices. Pick the pack you'd actually buy: the biggest pack makes bundles look worst, the smallest makes them look best.</p>
     <div class="row">Currency: <select id="cur">${opts}</select></div>
-    <table class="tbl"><tr><th>Coins</th><th>Price</th><th>Per coin</th><th></th></tr>
+    <div class="row"><span class="muted" style="font-size:13px">Show price:</span>
+      <button class="chip" data-per="1" aria-pressed="${per === 1}">Per coin</button>
+      <button class="chip" data-per="100" aria-pressed="${per === 100}">Per 100 coins</button></div>
+    <table class="tbl"><tr><th>Coins</th><th>Price</th><th>${per === 100 ? "Per 100" : "Per coin"}</th><th></th></tr>
       ${packs.map((p, k) => `<tr><td><input type="number" min="1" data-pack="${k}" data-f="coins" value="${p.coins}"></td>
         <td><input type="number" min="0" step="0.01" data-pack="${k}" data-f="price" value="${p.price}"></td>
-        <td>${p.coins && p.price ? money(p.price / p.coins, 4) : "–"}${p === best ? ` <span class="est">best</span>` : ""}</td>
+        <td>${p.coins && p.price ? rateMoney(p) : "–"}${p === best ? ` <span class="est">best</span>` : ""}</td>
         <td><button class="chip" data-use="${p.coins}" aria-pressed="${p === chosen && rateSel !== "best"}">Use</button>
             <button class="mini" data-delpack="${k}" aria-label="Remove pack">✕</button></td></tr>`).join("")}
     </table>
@@ -552,6 +558,7 @@ document.addEventListener("click", e => {
   else if (d.edit) openEdit(d.edit);
   else if (d.del) { bundles = bundles.filter(b => b.id !== d.del); save(); render(); }
   else if (d.sort) { sortBy = d.sort; save(); render(); }
+  else if (d.per) { per = +d.per; save(); render(); }
   else if (d.use) { rateSel = d.use === "best" ? "best" : +d.use; save(); render(); }
   else if (d.delpack) { packs.splice(+d.delpack, 1); save(); render(); }
   else if (d.group) {
