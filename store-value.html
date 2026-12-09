@@ -130,6 +130,26 @@ function money(n, digits) {
 }
 const coinFmt = n => Math.round(n).toLocaleString();
 const coinsOf = id => prices[id] ?? ITEM[id]?.coins ?? 0;
+// Coins for qty of an item: the cheapest way to get at least that many from the in-game shop's packs,
+// but never more than qty at the one-item price. A price the user set on the Items tab is used flat.
+const packCost = new Map();
+function costOf(id, qty) {
+  const flat = coinsOf(id) * qty, packs = ITEM[id]?.packs;
+  if (prices[id] != null || !packs || !qty) return flat;
+  const key = id + "|" + qty;
+  if (packCost.has(key)) return packCost.get(key);
+  let best = flat;
+  if (qty <= 5000) {
+    const top = Math.max(...packs.map(p => p[0])), cost = new Array(qty + top + 1).fill(Infinity);
+    cost[0] = 0;
+    for (let n = 1; n < cost.length; n++) for (const [q, c] of packs) if (n >= q) cost[n] = Math.min(cost[n], cost[n - q] + c);
+    for (let n = qty; n < cost.length; n++) best = Math.min(best, cost[n]);
+  } else best = Math.min(flat, qty * Math.min(...packs.map(([q, c]) => c / q)));
+  packCost.set(key, best);
+  return best;
+}
+// A small "bulk" tag on a row priced below qty × the one-item price.
+const bulkNote = (id, qty) => costOf(id, qty) < coinsOf(id) * qty ? ` <span class="est" title="Priced at the in-game shop's bulk packs">bulk</span>` : "";
 const ratedPacks = () => packs.filter(p => p.coins > 0 && p.price > 0);
 function chosenPack() {
   const ps = ratedPacks();
@@ -455,7 +475,7 @@ function valueOf(b) {
     passInfo = passRewards(pass, bonusRanks(b));
     passInfo.coins = 0;
     for (const r of passInfo.rows) {
-      const c = coinsOf(r.id) * r.qty;
+      const c = costOf(r.id, r.qty);
       if (ignore.has(r.id) || ignore.has("ticket")) { ignoredCoins += c; continue; }
       passInfo.coins += c;
       if (c && ITEM[r.id]?.src === "est" && prices[r.id] == null) guessed = true;
@@ -464,7 +484,7 @@ function valueOf(b) {
   }
   for (const it of b.items) {
     if (pass && (it.id === "ticket" || it.id === "passranks")) continue;   // valued through the pass's rewards
-    const c = coinsOf(it.id) * it.qty;
+    const c = costOf(it.id, it.qty);
     if (ignore.has(it.id)) { ignoredCoins += c; continue; }
     coins += c;
     const passItem = it.id === "ticket" || it.id === "passranks";   // a pass bundle explains these in its pass section
@@ -505,10 +525,10 @@ function passHTML(b, v) {
       <button class="chip" data-passpaste="${b.id}">Paste the pass rewards</button>`;
   else {
     const pi = v.passInfo, bonus = bonusRanks(b);
-    const rows = pi.rows.sort((x, y) => coinsOf(y.id) * y.qty - coinsOf(x.id) * x.qty).map(r => {
-      const ign = ignore.has(r.id), c = coinsOf(r.id) * r.qty, i = ITEM[r.id] || {};
+    const rows = pi.rows.sort((x, y) => costOf(y.id, y.qty) - costOf(x.id, x.qty)).map(r => {
+      const ign = ignore.has(r.id), c = costOf(r.id, r.qty), i = ITEM[r.id] || {};
       const est = i.src === "est" && prices[r.id] == null ? ` <span class="est">≈</span>` : "";
-      return `<li class="${ign ? "ign" : ""}"><span class="n"><span class="q">${r.qty.toLocaleString()}×</span>${rewardName(r)}${est}</span>
+      return `<li class="${ign ? "ign" : ""}"><span class="n"><span class="q">${r.qty.toLocaleString()}×</span>${rewardName(r)}${est}${bulkNote(r.id, r.qty)}</span>
         <span class="v">${c ? `${coinFmt(c)} coins · ${money(c * pc)}` : "—"}</span>
         <button data-ign="${r.id}">${ign ? "Count it" : "Don't care"}</button></li>`;
     }).join("");
@@ -566,9 +586,9 @@ function bundleHTML(b) {
     : v.ratio >= 0.85 ? `<span class="verdict v-even">${pct}% · about even</span>` : `<span class="verdict v-poor">${pct}% · poor value</span>`;
   const pc = perCoin();
   const rows = b.items.map(it => {
-    const i = ITEM[it.id] || { name: it.id }, ign = ignore.has(it.id), c = coinsOf(it.id) * it.qty;
+    const i = ITEM[it.id] || { name: it.id }, ign = ignore.has(it.id), c = costOf(it.id, it.qty);
     const est = i.src === "est" && prices[it.id] == null ? ` <span class="est">≈</span>` : "";
-    return `<li class="${ign ? "ign" : ""}"><span class="n"><span class="q">${it.qty.toLocaleString()}×</span>${esc(i.name)}${est}</span>
+    return `<li class="${ign ? "ign" : ""}"><span class="n"><span class="q">${it.qty.toLocaleString()}×</span>${esc(i.name)}${est}${bulkNote(it.id, it.qty)}</span>
       <span class="v">${c ? `${coinFmt(c)} coins · ${money(c * pc)}` : v.pass && (it.id === "ticket" || it.id === "passranks") ? "see pass below" : "no price"}</span>
       <button data-ign="${it.id}">${ign ? "Count it" : "Don't care"}</button></li>`;
   }).join("");
@@ -636,6 +656,8 @@ function coinsHTML() {
 function itemsHTML() {
   const groups = Object.keys(ITEM_GROUPS);
   return `<p class="intro">Coin price for one of each item, at the smallest pack in the in-game shop.
+      Items the shop also sells in bulk (8 Lucky Eggs for 500) are valued at the cheapest packs for a bundle's amount;
+      type your own price to use it flat instead.
       <span class="est">≈</span> = not sold for coins, so it's a guess: change it to what it's worth to you.
       Untick anything you don't care about and it counts as worth nothing in every bundle.</p>
     <div class="row">${groups.map(g => {
@@ -647,7 +669,8 @@ function itemsHTML() {
     <table class="tbl"><tr><th>Count?</th><th>Item</th><th>Coins each</th></tr>
       ${ITEMS.map(i => `<tr class="${ignore.has(i.id) ? "off" : ""}">
         <td><input type="checkbox" data-count="${i.id}" ${ignore.has(i.id) ? "" : "checked"} aria-label="Count ${esc(i.name)}"></td>
-        <td>${esc(i.name)}${i.src === "est" && prices[i.id] == null ? ` <span class="est">≈</span>` : ""}</td>
+        <td>${esc(i.name)}${i.src === "est" && prices[i.id] == null ? ` <span class="est">≈</span>` : ""}${i.packs && prices[i.id] == null
+          ? `<br><small class="muted">In game: ${i.packs.map(([q, c]) => `${q} for ${c.toLocaleString()}`).join(" · ")}</small>` : ""}</td>
         <td><input type="number" min="0" step="any" data-price="${i.id}" value="${coinsOf(i.id)}"></td></tr>`).join("")}
     </table>
     <div class="row" style="margin-top:8px"><button class="chip" id="resetPrices">Reset prices</button></div>`;
