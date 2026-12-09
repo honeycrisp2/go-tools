@@ -26,6 +26,8 @@ python tools/update_data.py
 It downloads the latest data, rebuilds `gamedata.js` and `passes.js` (GO Pass rewards rank by rank,
 for Store Value), and bumps the cache version in
 `sw.js` so installed copies of the app pick up the change. Then commit and push.
+A GitHub Action (`.github/workflows/update-data.yml`) also runs it every Monday and commits any change;
+start it by hand from the Actions tab when a new GO Pass is out.
 It needs only Python 3, no extra packages.
 
 The game master only has some GO Passes, often not the current month's. For those, Store Value asks
