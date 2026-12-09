@@ -1,4 +1,5 @@
-"""Refresh gamedata.js (Pokémon, movesets and raid move stats used by Boss Lookup).
+"""Refresh gamedata.js (Pokémon, movesets and raid move stats used by Boss Lookup)
+and passes.js (GO Pass rewards rank by rank, used by Store Value).
 
 Run from anywhere:   python tools/update_data.py
 
@@ -15,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "gamedata.js"
+PASSES_OUT = ROOT / "passes.js"
 SW = ROOT / "sw.js"
 PVPOKE_URL = "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/gamemaster.json"
 GM_URL = "https://raw.githubusercontent.com/PokeMiners/game_masters/master/latest/latest.json"
@@ -212,19 +214,117 @@ def bump_cache_version():
     print(f"sw.js cache version -> v{new}")
 
 
+# Game master item ids → item ids in store-items.js. Anything else is kept with a readable name.
+PASS_ITEMS = {
+    "ITEM_POKE_BALL": "pokeball", "ITEM_GREAT_BALL": "greatball", "ITEM_ULTRA_BALL": "ultraball",
+    "ITEM_POTION": "potion", "ITEM_SUPER_POTION": "superpot", "ITEM_HYPER_POTION": "hyperpot",
+    "ITEM_MAX_POTION": "maxpot", "ITEM_REVIVE": "revive", "ITEM_MAX_REVIVE": "maxrevive",
+    "ITEM_RAZZ_BERRY": "razz", "ITEM_NANAB_BERRY": "nanab", "ITEM_PINAP_BERRY": "pinap",
+    "ITEM_GOLDEN_RAZZ_BERRY": "goldrazz", "ITEM_GOLDEN_PINAP_BERRY": "silvpinap",
+    "ITEM_INCENSE_ORDINARY": "incense", "ITEM_TROY_DISK": "lure", "ITEM_TROY_DISK_GLACIAL": "speclure",
+    "ITEM_TROY_DISK_MOSSY": "speclure", "ITEM_TROY_DISK_MAGNETIC": "speclure", "ITEM_TROY_DISK_RAINY": "speclure",
+    "ITEM_TROY_DISK_SPARKLY": "goldlure", "ITEM_LUCKY_EGG": "luckyegg", "ITEM_STAR_PIECE": "starpiece",
+    "ITEM_INCUBATOR_BASIC": "incubator", "ITEM_INCUBATOR_SUPER": "superinc",
+    "ITEM_REMOTE_RAID_TICKET": "remote", "ITEM_PAID_RAID_TICKET": "premium",
+    "ITEM_RARE_CANDY": "rarecandy", "ITEM_XL_RARE_CANDY": "xlcandy",
+    "ITEM_MOVE_REROLL_FAST_ATTACK": "fasttm", "ITEM_MOVE_REROLL_SPECIAL_ATTACK": "chargedtm",
+    "ITEM_MOVE_REROLL_ELITE_FAST_ATTACK": "elitefast", "ITEM_MOVE_REROLL_ELITE_SPECIAL_ATTACK": "elitech",
+    "ITEM_POFFIN": "poffin", "ITEM_MP": "maxparticles", "ITEM_LEADER_MAP_FRAGMENT": "component",
+    "ITEM_LUCKY_FRIEND_APPLICATOR": "trinket", "ITEM_LEADER_MAP": "radar",
+}
+
+
+def nice(s):
+    """GROWLITHE_HISUIAN → Growlithe Hisuian"""
+    return " ".join(w.capitalize() for w in s.split("_"))
+
+
+def pass_reward(r):
+    """One game master reward → [item id, amount] or [item id, amount, label]."""
+    t = r["type"]
+    if t == "ITEM":
+        it = r["item"]
+        iid = it["item"]
+        return [PASS_ITEMS[iid], it.get("amount", 1)] if iid in PASS_ITEMS else ["other", it.get("amount", 1), nice(iid.removeprefix("ITEM_"))]
+    if t == "STARDUST":
+        return ["stardust", r["stardust"]]
+    if t == "EXPERIENCE":
+        return ["xp", r["exp"]]
+    if t == "CANDY":
+        return ["candy", r["candy"].get("amount", 1), nice(r["candy"]["pokemonId"])]
+    if t == "XL_CANDY":
+        return ["speciesxl", r["xlCandy"].get("amount", 1), nice(r["xlCandy"]["pokemonId"])]
+    if t == "POKEMON_ENCOUNTER":
+        return ["encounter", 1, nice(r["pokemonEncounter"]["pokemonId"])]
+    if t == "AVATAR_CLOTHING":
+        return ["other", 1, "Avatar item"]
+    return None   # PLAYER_ATTRIBUTE = milestone bonuses (more gifts etc.), no item
+
+
+def pass_name(prefix):
+    """EVENT_PASS_AUGUST2026_SEASON → August 2026; EVENT_PASS_WCS2026_EVENT → WCS 2026 Event"""
+    words = [w for w in re.findall(r"[A-Z]+|\d+", prefix.removeprefix("EVENT_PASS_")) if w != "SEASON"]
+    # Short words are initials (WCS, GO); longer ones are ordinary words.
+    return " ".join(w if w.isdigit() or len(w) <= 3 else w.capitalize() for w in words)
+
+
+def build_passes(gm):
+    """Every GO Pass in the game master, rank by rank, for the Store Value page."""
+    tiers = {}
+    passes = []
+    for x in gm:
+        d = x.get("data", {})
+        if "eventPassTierSettings" in d:
+            tiers[x["templateId"]] = d["eventPassTierSettings"]
+        elif "eventPassSettings" in d:
+            passes.append(d["eventPassSettings"])
+    out = []
+    for s in passes:
+        prefix, top = s["prefix"], s.get("maxTierLevel", 0)
+        free, deluxe, points = [], [], []
+        for rank in range(1, top + 1):
+            f = tiers.get(f"{prefix}_{rank}_FREE", {})
+            p = tiers.get(f"{prefix}_{rank}_PREMIUM", {})
+            free.append([y for y in map(pass_reward, f.get("rewards", [])) if y])
+            deluxe.append([y for y in map(pass_reward, p.get("rewards", [])) if y])
+            points.append(f.get("minPointsRequired", 0))
+        if not any(free) and not any(deluxe):
+            continue
+        bonus = s.get("additionalBonusTiersLevel") or top + 1   # bonus ranks (mostly Stardust) start here
+        out.append({"id": prefix, "name": pass_name(prefix), "ends": s.get("expirationTime", "")[:10],
+                    "base": bonus - 1, "max": top, "points": points, "free": free, "deluxe": deluxe})
+    out.sort(key=lambda p: p["ends"], reverse=True)
+    js = ("// Generated by tools/update_data.py from the PokeMiners game master. Do not edit by hand.\n"
+          "// Each pass: rewards per rank (index 0 = rank 1) on the free and Deluxe tracks,\n"
+          "// as [item id from store-items.js, amount, optional label]. base = ranks before the bonus ranks.\n"
+          "const PASSES = [\n" +
+          ",\n".join(json.dumps(p, ensure_ascii=False, separators=(",", ":")) for p in out) + "\n];\n")
+    return js, len(out)
+
+
+def write_if_changed(path, js):
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    strip = lambda s: "\n".join(l for l in s.splitlines() if not l.startswith("//"))
+    if strip(old) == strip(js):
+        print(f"No changes: {path.name} is already up to date.")
+        return False
+    path.write_text(js, encoding="utf-8")
+    print("Updated", path.name)
+    return True
+
+
 def main():
     pv, gm = fetch_json(PVPOKE_URL), fetch_json(GM_URL)
     js, n_mons, n_moves, skipped = build(pv, gm)
-    old = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
-    strip = lambda s: "\n".join(l for l in s.splitlines() if not l.startswith("//"))
     print(f"{n_mons} Pokemon, {n_moves} moves.")
     if skipped:
         print("Moves left out (no raid data):", ", ".join(sorted(skipped)))
-    if strip(old) == strip(js):
-        print("No changes: gamedata.js is already up to date.")
+    passes_js, n_passes = build_passes(gm)
+    print(f"{n_passes} GO Passes with rewards.")
+    changed = write_if_changed(OUT, js)
+    changed = write_if_changed(PASSES_OUT, passes_js) or changed
+    if not changed:
         return
-    OUT.write_text(js, encoding="utf-8")
-    print("Updated", OUT.name)
     bump_cache_version()
     print("Now commit and push to publish.")
 

@@ -51,6 +51,9 @@
   .items li.ign button { color: var(--accent); border-color: var(--accent); }
   .est { color: var(--muted); font-size: 11px; }
   .warn { color: var(--nve); font-size: 12px; margin: 6px 0 0; }
+  .pass { border-top: 1px solid var(--border); margin-top: 8px; }
+  .pass select { font-size: 14px; padding: 6px 8px; max-width: 100%; }
+  .pass details .items li:first-child { border-top: 0; }
   .b-foot { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
   .ignored { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; margin-bottom: 8px; }
 
@@ -89,6 +92,7 @@
 
 <script src="types.js"></script>
 <script src="store-items.js"></script>
+<script src="passes.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -107,7 +111,10 @@ const ignore = new Set(store.get("sv-ignore", []));
 let prices = store.get("sv-prices", {});         // item id → coins, the user's own price
 let alias = store.get("sv-alias", {});           // text the store used → item id, taught by the user
 let importedAt = store.get("sv-imported", null);
+let customPasses = store.get("sv-passes", {});   // pass name key → rewards the user pasted, same shape as PASSES
+let passReach = store.get("sv-reach", 100);      // how far the user gets in a pass: % of its ranks, 101 = bonus ranks too
 const save = () => {
+  store.set("sv-passes", customPasses); store.set("sv-reach", passReach);
   store.set("sv-bundles", bundles); store.set("sv-packs", packs); store.set("sv-cur", cur);
   store.set("sv-rate", rateSel); store.set("sv-sort", sortBy); store.set("sv-per", per);store.set("sv-ignore", [...ignore]);
   store.set("sv-prices", prices); store.set("sv-alias", alias); store.set("sv-imported", importedAt);
@@ -175,7 +182,7 @@ function matchItem(seg) {
 }
 function qtyOf(seg) {
   const n = norm(seg);
-  const m = n.match(/(?:^|\s)[x×]\s?(\d[\d,.]*)/) || n.match(/(\d[\d,.]*)\s?[x×](?=\s|$)/) ||
+  const m = n.match(/\*\s*(\d[\d,.]*)/) || n.match(/(?:^|\s)[x×]\s?(\d[\d,.]*)/) || n.match(/(\d[\d,.]*)\s?[x×](?=\s|$)/) ||
             n.match(/^(\d[\d,.]*)\s/) || n.match(/\s(\d[\d,.]*)$/);
   return m ? parseInt(m[1].replace(/[,.]/g, ""), 10) || 1 : null;
 }
@@ -324,22 +331,146 @@ function importFromPayload(p) {
   return importBlocks(blocks.some(b => b.price) ? blocks : blocksFromText(p.all || ""));
 }
 
+/* ---------- GO Passes ----------
+   A pass bundle is worth the Deluxe track's rewards up to the rank the user expects to reach.
+   The free track comes either way, so it only counts for the extra ranks a "+10 Ranks" bundle gives.
+   Pass data: PASSES (passes.js, from the game master) or passes the user pasted (customPasses). */
+const REACH = [[100, "Finish it"], [75, "Three-quarters"], [50, "Half way"], [25, "A quarter"], [101, "Finish + bonus ranks"]];
+// "GO Pass Deluxe: December + 10 Ranks" → "december", shared by every bundle of the same pass.
+function passKey(name) {
+  if (!/go pass/i.test(name)) return null;
+  return norm(name).replace(/go pass( deluxe)?:?/, " ").replace(/\+\s*\d+\s*ranks?/, " ").replace(/\b(ultra )?box\b/g, " ")
+    .replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim() || null;
+}
+const allPasses = () => [...Object.entries(customPasses).map(([k, p]) => ({ ...p, id: "custom:" + k, custom: true })), ...PASSES];
+function passFor(b) {
+  if (b.pass === "none") return null;
+  const list = allPasses();
+  if (b.pass) return list.find(p => p.id === b.pass) || null;
+  const key = passKey(b.name);
+  if (!key) return null;
+  if (customPasses[key]) return list.find(p => p.id === "custom:" + key);
+  // Game data: every word of the bundle's pass name appears in the pass name, and it hasn't long ended.
+  const words = key.split(" "), soon = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+  return PASSES.find(p => p.ends >= soon && words.every(w => norm(p.name).split(" ").includes(w))) || null;
+}
+const isPassBundle = b => !!(b.pass && b.pass !== "none") || !!passKey(b.name);
+function bonusRanks(b) {
+  const m = b.name.match(/\+\s*(\d+)\s*ranks?/i);
+  if (m) return +m[1];
+  const pts = b.items.find(i => i.id === "passranks")?.qty || 0;
+  return Math.round(pts / 100);   // 100 points per rank in every pass so far
+}
+// Rewards this bundle's pass gives: { reach, to, rows: [{ id, qty, detail: {label: qty} }], perks }
+function passRewards(pass, bonus) {
+  const cap = passReach === 101 ? pass.max : pass.base;
+  const reach = Math.min(cap, passReach === 101 ? pass.max : Math.round(pass.base * passReach / 100));
+  const to = Math.min(cap, reach + bonus);
+  const sum = new Map(), perks = [];
+  const add = list => (list || []).forEach(([id, qty, label]) => {
+    if (id === "perk") { perks.push(label); return; }
+    const r = sum.get(id) || { id, qty: 0, detail: {} };
+    r.qty += qty;
+    if (label) r.detail[label] = (r.detail[label] || 0) + qty;
+    sum.set(id, r);
+  });
+  for (let k = 0; k < to; k++) add(pass.deluxe[k]);
+  for (let k = reach; k < to; k++) add(pass.free[k]);
+  return { reach, to, rows: [...sum.values()], perks };
+}
+
+// Pasted or typed rank list (e.g. copied from Serebii) → { free, deluxe, base, max }.
+// Serebii's table copies as "Rank N", then the free cell, a line holding only a tab, then the Deluxe cell.
+// Typed lists can use "Free:" / "Deluxe:" before a reward; otherwise one cell counts as Deluxe.
+const PERK = /when trading|per day|duration|from hatching|gifts|bonus damage/i;
+function parseReward(line) {
+  const t = line.trim().replace(/^[-•:]\s*/, "");
+  if (!t) return null;
+  if (PERK.test(t)) return ["perk", 1, t];
+  const xp = t.match(/^(\d[\d,]*)\s*xp$/i) || t.match(/^xp\s*[*x×]\s*(\d[\d,]*)$/i);
+  if (xp) return ["xp", +xp[1].replace(/,/g, "")];
+  const id = matchItem(t);
+  if (!id) return null;
+  const r = [id, qtyOf(t) ?? 1];
+  if (["candy", "speciesxl", "encounter"].includes(id)) {
+    const who = t.replace(/\s*[*x×]\s*[\d,]+$/i, "").replace(/\s*(candy xl|candy|encounter)$/i, "").trim();
+    if (who) r.push(who);
+  }
+  return r;
+}
+function parsePassText(text) {
+  const ranks = [];
+  let cur = null, sawSeparator = false;
+  const TRACK = /^\s*(free|deluxe|paid|premium)(?: track)?\s*[:\-]\s*/i;
+  const push = raw => {
+    let cell = cur.cells.length - 1;
+    const m = raw.match(TRACK);
+    if (m) { cell = /free/i.test(m[1]) ? 0 : 1; cur.marked = true; raw = raw.slice(m[0].length); while (cur.cells.length <= cell) cur.cells.push([]); }
+    const r = parseReward(raw);
+    if (r) cur.cells[cell].push(r);
+    return r;
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const h = raw.match(/^\s*rank\s+(\d+)\b\s*[:\-.]?(.*)$/i);
+    if (h) {
+      cur = { rank: +h[1], cells: [[]], ended: false, marked: false };
+      ranks.push(cur);
+      const inline = h[2].split("\t").map(s => s.trim()).filter(Boolean);
+      if (inline.length > 1) { cur.cells = inline.map(c => [parseReward(c)].filter(Boolean)); sawSeparator = true; }
+      else if (inline.length) push(inline[0]);
+      continue;
+    }
+    if (!cur || cur.ended) continue;
+    if (!raw.trim()) {
+      if (raw.includes("\t")) { cur.cells.push([]); sawSeparator = true; } else cur.ended = true;
+      continue;
+    }
+    // After the last rank the page goes on with other text: stop at the first line that isn't a reward.
+    if (!push(raw) && cur.cells.length > 1 && cur.cells.at(-1).length) cur.ended = true;
+  }
+  if (!ranks.length) return null;
+  const max = Math.max(...ranks.map(r => r.rank));
+  const free = Array.from({ length: max }, () => []), deluxe = Array.from({ length: max }, () => []);
+  for (const r of ranks) {
+    const cells = r.cells.filter((c, k) => c.length || k === 0);
+    if (r.cells.length > 1 || r.marked) { free[r.rank - 1].push(...r.cells[0]); deluxe[r.rank - 1].push(...r.cells.slice(1).flat()); }
+    else if (sawSeparator) free[r.rank - 1].push(...cells.flat());       // Serebii: one cell only = free track
+    else deluxe[r.rank - 1].push(...cells.flat());                        // typed list: count it
+  }
+  return { base: max, max, free, deluxe };
+}
+
 /* ---------- Value of a bundle ---------- */
 function valueOf(b) {
   const pc = perCoin();
   let coins = 0, ignoredCoins = 0, guessed = false;
   const unpriced = [];
+  const pass = isPassBundle(b) ? passFor(b) : null;
+  let passInfo = null;
+  if (pass) {
+    passInfo = passRewards(pass, bonusRanks(b));
+    passInfo.coins = 0;
+    for (const r of passInfo.rows) {
+      const c = coinsOf(r.id) * r.qty;
+      if (ignore.has(r.id) || ignore.has("ticket")) { ignoredCoins += c; continue; }
+      passInfo.coins += c;
+      if (c && ITEM[r.id]?.src === "est" && prices[r.id] == null) guessed = true;
+    }
+    coins += passInfo.coins;
+  }
   for (const it of b.items) {
+    if (pass && (it.id === "ticket" || it.id === "passranks")) continue;   // valued through the pass's rewards
     const c = coinsOf(it.id) * it.qty;
     if (ignore.has(it.id)) { ignoredCoins += c; continue; }
     coins += c;
-    if (!coinsOf(it.id)) unpriced.push(ITEM[it.id]?.name || it.id);
+    const passItem = it.id === "ticket" || it.id === "passranks";   // a pass bundle explains these in its pass section
+    if (!coinsOf(it.id)) { if (ITEM[it.id]?.src !== "none" && !(passItem && isPassBundle(b))) unpriced.push(ITEM[it.id]?.name || it.id); }
     else if (ITEM[it.id]?.src === "est" && prices[it.id] == null) guessed = true;
   }
   const priceMoney = b.priceIn === "coins" ? b.price * pc : b.price;
   const worth = coins * pc;
   return { coins, ignoredCoins, worth, priceMoney, priceCoins: pc ? priceMoney / pc : 0,
-           ratio: priceMoney ? worth / priceMoney : 0, guessed, unpriced };
+           ratio: priceMoney ? worth / priceMoney : 0, guessed, unpriced, pass, passInfo };
 }
 
 /* ---------- Bundles tab ---------- */
@@ -349,10 +480,84 @@ function rateLine() {
   return `<div class="rate">${per === 100 ? "100 PokéCoins" : "1 PokéCoin"} = <b>${rateMoney(p)}</b> (from the ${coinFmt(p.coins)} coin pack at ${money(p.price)}) ·
     <button class="linkbtn" data-tab="coins">change</button></div>`;
 }
+const rewardName = r => {
+  const n = ITEM[r.id]?.name || r.id, labels = Object.keys(r.detail);
+  if (!labels.length) return esc(n);
+  const list = Object.entries(r.detail).map(([l, q]) => r.id === "encounter" ? esc(l) : `${esc(l)} ${q.toLocaleString()}`).join(", ");
+  return `${esc(n)} <span class="est">(${list})</span>`;
+};
+function passHTML(b, v) {
+  const pass = v.pass, pc = perCoin();
+  const opts = [`<option value="">Match automatically</option>`,
+    ...allPasses().map(p => `<option value="${esc(p.id)}" ${b.pass === p.id ? "selected" : ""}>${esc(p.name)}${p.custom ? " (entered by you)" : p.ends ? ` (game data, ends ${p.ends})` : ""}</option>`),
+    `<option value="none" ${b.pass === "none" ? "selected" : ""}>Not a pass / don't count it</option>`].join("");
+  const reachSel = `<select data-reach aria-label="How far you get in a pass">${REACH.map(([n, l]) =>
+    `<option value="${n}" ${n === passReach ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  let body = "";
+  if (b.pass === "none") body = `<p class="intro" style="margin:6px 0 0">Not counting any pass rewards for this bundle.</p>`;
+  else if (!pass) body = `<p class="warn">Rewards for this pass aren't known yet, so it's counted as worth nothing.</p>
+      <p class="intro" style="margin:4px 0 8px">Copy its rank-by-rank list (for example from
+      <a href="https://serebii.net/pokemongo/pass.shtml" target="_blank" rel="noopener">Serebii's GO Pass pages</a>) and paste it here, once per pass.</p>
+      <button class="chip" data-passpaste="${b.id}">Paste the pass rewards</button>`;
+  else {
+    const pi = v.passInfo, bonus = bonusRanks(b);
+    const rows = pi.rows.sort((x, y) => coinsOf(y.id) * y.qty - coinsOf(x.id) * x.qty).map(r => {
+      const ign = ignore.has(r.id), c = coinsOf(r.id) * r.qty, i = ITEM[r.id] || {};
+      const est = i.src === "est" && prices[r.id] == null ? ` <span class="est">≈</span>` : "";
+      return `<li class="${ign ? "ign" : ""}"><span class="n"><span class="q">${r.qty.toLocaleString()}×</span>${rewardName(r)}${est}</span>
+        <span class="v">${c ? `${coinFmt(c)} coins · ${money(c * pc)}` : "—"}</span>
+        <button data-ign="${r.id}">${ign ? "Count it" : "Don't care"}</button></li>`;
+    }).join("");
+    body = `<p class="intro" style="margin:6px 0">Deluxe rewards up to rank <b>${pi.to}</b>${bonus && pi.to > pi.reach
+        ? ` (you get to ${pi.reach}, +${bonus} from this bundle, which also unlocks free rewards for ranks ${pi.reach + 1}–${pi.to})` : ""}:
+        worth <b>${money(pi.coins * pc)}</b>.${bonus && pi.to === pi.reach ? ` The +${bonus} ranks add nothing if you'd get this far anyway.` : ""}</p>
+      <details><summary class="intro" style="margin:0;cursor:pointer">${pi.rows.length} kinds of reward${pi.perks.length ? ` and ${pi.perks.length} perks` : ""}
+        · Stardust, XP, Candy and encounters count as nothing unless you price them on the Items tab</summary>
+        <ul class="items">${rows}</ul>
+        ${pi.perks.length ? `<p class="intro">Perks: ${esc([...new Set(pi.perks)].join("; "))}</p>` : ""}
+      </details>
+      ${pass.custom ? `<p class="intro" style="margin:6px 0 0">Rewards entered by you. <button class="linkbtn" data-passpaste="${b.id}">Paste again</button></p>` : ""}`;
+  }
+  return `<div class="pass"><div class="row" style="margin:8px 0 0"><b style="font-size:14px">GO Pass</b>
+      <select data-passsel="${b.id}" aria-label="Which pass">${opts}</select></div>
+    ${pass ? `<div class="row" style="margin:6px 0 0;font-size:13px">How far you get: ${reachSel}</div>` : ""}
+    ${body}</div>`;
+}
+function openPassPaste(id) {
+  const b = bundles.find(x => x.id === id);
+  const key = passKey(b.name) || norm(b.name).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const title = key.replace(/\b\w/g, c => c.toUpperCase());
+  dlg.innerHTML = `<form class="pe-form" method="dialog">
+    <div class="pe-head"><div>Rewards for ${esc(title)}<small>Saved for every bundle of this pass.</small></div>
+      <button class="mini" value="close">✕</button></div>
+    <p class="pe-hint">Copy the whole rank list from a GO Pass page (such as Serebii's) and paste it. Or type it, one rank per line,
+      like <b>Rank 20: Deluxe: Super Incubator</b> or <b>Rank 10: Free: PokeCoin * 10</b>.</p>
+    <textarea id="passText" placeholder="Rank 1 …"></textarea>
+    <p class="pe-hint" id="passMsg"></p>
+    <button type="button" class="big" id="passSave">Save rewards</button>
+  </form>`;
+  $("passText").oninput = () => {
+    const p = parsePassText($("passText").value);
+    const n = t => p ? p[t].reduce((s, r) => s + r.filter(x => x[0] !== "perk").length, 0) : 0;
+    $("passMsg").textContent = p ? `Found ${p.max} ranks: ${n("free")} free rewards and ${n("deluxe")} Deluxe rewards.` : "No \"Rank 1\", \"Rank 2\"… lines found yet.";
+  };
+  $("passSave").onclick = () => {
+    const p = parsePassText($("passText").value);
+    if (!p) { toast("No ranks found in that text"); return; }
+    customPasses[key] = { name: title, ...p };
+    if (key !== passKey(b.name)) b.pass = "custom:" + key;
+    else delete b.pass;
+    save(); dlg.close(); render();
+    toast(`Saved ${p.max} ranks for ${title}`);
+  };
+  dlg.showModal();
+}
 function bundleHTML(b) {
   const v = valueOf(b);
   const pct = Math.round(v.ratio * 100);
-  const verdict = !v.coins ? "" : v.unpriced.length && v.ratio < 1.05 ? `<span class="verdict v-even">${pct}% · missing prices</span>`
+  const passUnknown = isPassBundle(b) && !v.pass;
+  const verdict = !v.coins ? "" : (v.unpriced.length || passUnknown) && v.ratio < 1.05
+      ? `<span class="verdict v-even">${pct}% · ${passUnknown ? "pass rewards unknown" : "missing prices"}</span>`
     : v.ratio >= 1.05 ? `<span class="verdict v-good">${pct}% · good deal</span>`
     : v.ratio >= 0.85 ? `<span class="verdict v-even">${pct}% · about even</span>` : `<span class="verdict v-poor">${pct}% · poor value</span>`;
   const pc = perCoin();
@@ -360,7 +565,7 @@ function bundleHTML(b) {
     const i = ITEM[it.id] || { name: it.id }, ign = ignore.has(it.id), c = coinsOf(it.id) * it.qty;
     const est = i.src === "est" && prices[it.id] == null ? ` <span class="est">≈</span>` : "";
     return `<li class="${ign ? "ign" : ""}"><span class="n"><span class="q">${it.qty.toLocaleString()}×</span>${esc(i.name)}${est}</span>
-      <span class="v">${c ? `${coinFmt(c)} coins · ${money(c * pc)}` : "no price"}</span>
+      <span class="v">${c ? `${coinFmt(c)} coins · ${money(c * pc)}` : v.pass && (it.id === "ticket" || it.id === "passranks") ? "see pass below" : "no price"}</span>
       <button data-ign="${it.id}">${ign ? "Count it" : "Don't care"}</button></li>`;
   }).join("");
   return `<div class="bundle ${v.ratio >= 1.05 && v.coins ? "good" : ""}">
@@ -371,6 +576,7 @@ function bundleHTML(b) {
       <div><b>${coinFmt(v.priceCoins)}</b><span>price in coins</span></div>
     </div>
     ${b.items.length ? `<ul class="items">${rows}</ul>` : `<p class="warn">No items recognised yet. Tap Edit to add what's inside.</p>`}
+    ${isPassBundle(b) || b.pass === "none" ? passHTML(b, v) : ""}
     ${v.ignoredCoins ? `<p class="intro" style="margin:6px 0 0">Not counting ${money(v.ignoredCoins * pc)} of items you don't care about.</p>` : ""}
     ${v.guessed ? `<p class="intro" style="margin:4px 0 0">≈ = not sold for coins in-game, so its price is a guess. Change it on the Items tab.</p>` : ""}
     ${v.unpriced.length ? `<p class="warn">No coin price for ${esc(v.unpriced.join(", "))}. Set one on the Items tab.</p>` : ""}
@@ -556,6 +762,7 @@ document.addEventListener("click", e => {
   if (d.tab) { tab = d.tab; render(); window.scrollTo(0, 0); }
   else if (d.ign) toggleIgnore(d.ign);
   else if (d.edit) openEdit(d.edit);
+  else if (d.passpaste) openPassPaste(d.passpaste);
   else if (d.del) { bundles = bundles.filter(b => b.id !== d.del); save(); render(); }
   else if (d.sort) { sortBy = d.sort; save(); render(); }
   else if (d.per) { per = +d.per; save(); render(); }
@@ -579,6 +786,12 @@ document.addEventListener("change", e => {
   else if (d.pack) { packs[+d.pack][d.f] = +t.value || 0; save(); render(); }
   else if (d.price) { const v = +t.value; if (v === ITEM[d.price].coins || t.value === "") delete prices[d.price]; else prices[d.price] = v; save(); render(); }
   else if (d.count) toggleIgnore(d.count);
+  else if (d.passsel) {
+    const b = bundles.find(x => x.id === d.passsel);
+    if (t.value) b.pass = t.value; else delete b.pass;
+    save(); render();
+  }
+  else if ("reach" in d) { passReach = +t.value; save(); render(); }
 });
 
 // Arriving from the bookmarklet: the store's text is in the #import= part of the address (never sent to a server).

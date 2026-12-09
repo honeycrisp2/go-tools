@@ -49,12 +49,25 @@ const ITEMS = [
   { id: "ticket",     name: "Event ticket / GO Pass", coins: 0, src: "est",  group: "tickets", alias: ["ticket", "go pass deluxe", "go pass"] },
   // GO Pass boxes list "+ 10 Ranks" with a quantity in pass points (e.g. 1,000).
   { id: "passranks",  name: "GO Pass ranks (points)", coins: 0, src: "est", group: "tickets", alias: ["ranks"] },
+
+  // GO Pass rewards that are never sold for coins. src "none": worth nothing unless the user prices them.
+  { id: "maxparticles", name: "Max Particles",      coins: 0, src: "none", group: "max",  alias: ["max particle", "max particles"] },
+  { id: "component",  name: "Mysterious Component", coins: 0, src: "none", group: "other", alias: ["mysterious component"] },
+  { id: "trinket",    name: "Lucky Trinket",        coins: 0, src: "none", group: "other", alias: ["lucky trinket"] },
+  { id: "timedinc",   name: "Timed Incubator",      coins: 0, src: "none", group: "eggs",  alias: ["timed incubator"] },
+  { id: "stardust",   name: "Stardust",             coins: 0, src: "none", group: "pass",  alias: ["stardust"] },
+  { id: "xp",         name: "XP",                   coins: 0, src: "none", group: "pass",  alias: ["xp"] },
+  { id: "candy",      name: "Candy",                coins: 0, src: "none", group: "pass",  alias: ["candy", "candies"] },
+  { id: "speciesxl",  name: "Candy XL",             coins: 0, src: "none", group: "pass",  alias: ["candy xl"] },
+  { id: "encounter",  name: "Pokémon encounter",    coins: 0, src: "none", group: "pass",  alias: ["encounter"] },
+  { id: "other",      name: "Other reward",         coins: 0, src: "none", group: "pass",  alias: [] },
 ];
 
 const ITEM_GROUPS = {
   balls: "Poké Balls", heal: "Potions & revives", berries: "Berries", lures: "Lures & incense",
   boost: "Lucky Eggs & Star Pieces", eggs: "Incubators", raids: "Raid passes", max: "Max Battle items",
-  candy: "Rare Candy", tms: "TMs", upgrades: "Storage upgrades", tickets: "Tickets & passes", other: "Other",
+  candy: "Rare Candy", tms: "TMs", upgrades: "Storage upgrades", tickets: "Tickets & passes",
+  pass: "XP, Stardust, Candy & encounters", other: "Other",
 };
 
 // The US Web Store's coin packs (December 2026), used until the user imports their own.
