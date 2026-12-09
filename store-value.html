@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#1c1f25">
+<title>Store Value · GO Tools</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+<style>
+  .head { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .head .topbar { border-bottom: 0; }
+  .tabs { display: flex; gap: 4px; padding: 0 12px 10px; }
+  .tabs button { flex: 1; font: inherit; font-size: 14px; font-weight: 600; padding: 8px 4px; border-radius: 10px;
+                 border: 1px solid var(--border); background: var(--bg); color: var(--muted); cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .page { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+  .intro { font-size: 13px; color: var(--muted); line-height: 1.45; margin: 4px 0 12px; }
+  h3.sec { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 18px 0 8px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .empty { padding: 20px 16px; text-align: center; color: var(--muted); line-height: 1.5;
+           background: var(--surface); border: 1px dashed var(--border); border-radius: 12px; }
+  .rate { font-size: 13px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; }
+  .rate b { font-variant-numeric: tabular-nums; }
+  .linkbtn { font: inherit; background: none; border: 0; color: var(--accent); padding: 0; cursor: pointer; font-weight: 600; }
+
+  /* bundle cards */
+  .bundle { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+  .bundle.good { border-color: var(--se); }
+  .b-top { display: flex; gap: 8px; align-items: flex-start; }
+  .b-name { flex: 1; font-weight: 700; font-size: 15px; min-width: 0; }
+  .b-name small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .verdict { font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+  .v-good { background: var(--se-bg); color: var(--se); }
+  .v-even { background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+  .v-poor { background: var(--nve-bg); color: var(--nve); }
+  .b-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+  .b-nums div { background: var(--bg); border-radius: 8px; padding: 6px 8px; }
+  .b-nums b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .b-nums span { font-size: 11px; color: var(--muted); }
+  .items { list-style: none; margin: 0; padding: 0; }
+  .items li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center;
+              padding: 5px 0; border-top: 1px solid var(--border); font-size: 14px; }
+  .items .q { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 4px; }
+  .items .v { font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+  .items li.ign .n, .items li.ign .v { text-decoration: line-through; opacity: .6; }
+  .items button, .mini { font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 999px;
+                  border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .items li.ign button { color: var(--accent); border-color: var(--accent); }
+  .est { color: var(--muted); font-size: 11px; }
+  .warn { color: var(--nve); font-size: 12px; margin: 6px 0 0; }
+  .b-foot { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+  .ignored { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; margin-bottom: 8px; }
+
+  /* tables */
+  .tbl { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .tbl td, .tbl th { padding: 6px 8px; border-top: 1px solid var(--border); font-size: 14px; text-align: left; }
+  .tbl th { font-size: 12px; color: var(--muted); font-weight: 600; border-top: 0; }
+  .tbl input[type="number"] { padding: 6px 8px; width: 90px; }
+  .tbl tr.off td:first-child { text-decoration: line-through; color: var(--muted); }
+  select { font: inherit; font-size: 16px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+
+  /* import */
+  .bm { display: inline-block; font-weight: 700; padding: 10px 14px; border-radius: 12px; border: 2px dashed var(--accent);
+        text-decoration: none; cursor: grab; }
+  ol.steps { padding-left: 20px; margin: 6px 0; font-size: 14px; line-height: 1.5; }
+  textarea { min-height: 120px; }
+  .it-row { display: grid; grid-template-columns: 1fr 80px auto; gap: 6px; align-items: center; }
+  .it-row select, .it-row input { width: 100%; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <header class="topbar">
+      <a class="back" href="./" aria-label="Back to tools">‹</a>
+      <h1>Store Value</h1>
+    </header>
+    <nav class="tabs" id="tabs">
+      <button data-tab="bundles">Bundles</button>
+      <button data-tab="coins">PokéCoins</button>
+      <button data-tab="items">Items</button>
+    </nav>
+  </div>
+  <main class="page" id="main"></main>
+  <dialog class="pe-dlg" id="dlg"></dialog>
+  <div class="toast" id="toast"></div>
+
+<script src="types.js"></script>
+<script src="store-items.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+const ITEM = Object.fromEntries(ITEMS.map(i => [i.id, i]));
+const STORE_URL = "https://store.pokemongo.com/";
+
+/* ---------- Saved state ---------- */
+let tab = store.get("sv-tab", "bundles");
+let bundles = store.get("sv-bundles", []);      // {id, name, price, priceIn: "money"|"coins", items: [{id, qty}], unknown: [text], src: "store"|"manual"}
+let packs = store.get("sv-packs", DEFAULT_PACKS); // {coins, price} in the user's currency
+let cur = store.get("sv-cur", "USD");
+let rateSel = store.get("sv-rate", "best");      // "best" or the coins of one pack
+let sortBy = store.get("sv-sort", "value");
+const ignore = new Set(store.get("sv-ignore", []));
+let prices = store.get("sv-prices", {});         // item id → coins, the user's own price
+let alias = store.get("sv-alias", {});           // text the store used → item id, taught by the user
+let importedAt = store.get("sv-imported", null);
+const save = () => {
+  store.set("sv-bundles", bundles); store.set("sv-packs", packs); store.set("sv-cur", cur);
+  store.set("sv-rate", rateSel); store.set("sv-sort", sortBy); store.set("sv-ignore", [...ignore]);
+  store.set("sv-prices", prices); store.set("sv-alias", alias); store.set("sv-imported", importedAt);
+};
+
+/* ---------- Money ---------- */
+const CURRENCIES = ["USD","CAD","AUD","NZD","GBP","EUR","JPY","KRW","INR","BRL","MXN","TWD","HKD","SGD","PHP","THB","TRY","PLN","SEK","NOK","DKK","CHF","CZK","HUF","ZAR"];
+const DOLLARS = ["USD","CAD","AUD","NZD","HKD","TWD","MXN","SGD"];
+function money(n, digits) {
+  const o = { style: "currency", currency: cur };
+  if (digits != null) { o.minimumFractionDigits = digits; o.maximumFractionDigits = digits; }
+  try { return new Intl.NumberFormat(undefined, o).format(n); } catch { return n.toFixed(digits ?? 2) + " " + cur; }
+}
+const coinFmt = n => Math.round(n).toLocaleString();
+const coinsOf = id => prices[id] ?? ITEM[id]?.coins ?? 0;
+const ratedPacks = () => packs.filter(p => p.coins > 0 && p.price > 0);
+function chosenPack() {
+  const ps = ratedPacks();
+  if (!ps.length) return null;
+  const pick = ps.find(p => p.coins === rateSel);
+  return pick || ps.reduce((a, b) => (b.price / b.coins < a.price / a.coins ? b : a));
+}
+const perCoin = () => { const p = chosenPack(); return p ? p.price / p.coins : 0; };
+
+/* ---------- Reading store text ---------- */
+const norm = s => String(s).toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ").trim();
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Currency marks → ISO code. "$" alone is ambiguous: the user's dollar currency is kept.
+const SYM = { "US$": "USD", "CA$": "CAD", "C$": "CAD", "A$": "AUD", "AU$": "AUD", "NZ$": "NZD", "HK$": "HKD", "NT$": "TWD",
+  "R$": "BRL", "MX$": "MXN", "S$": "SGD", "$": "", "€": "EUR", "£": "GBP", "¥": "JPY", "￥": "JPY", "₩": "KRW", "₹": "INR",
+  "₺": "TRY", "₽": "RUB", "₱": "PHP", "฿": "THB", "zł": "PLN", "kr": "SEK", "Kč": "CZK", "Ft": "HUF" };
+CURRENCIES.forEach(c => SYM[c] = c);
+const SYMS = Object.keys(SYM).sort((a, b) => b.length - a.length).map(reEsc).join("|");
+const NUM = "\\d{1,3}(?:[.,\\u00a0\\u202f ]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?";
+const MONEY_RE = new RegExp(`(?<![A-Za-z])(${SYMS})\\s?(${NUM})|(${NUM})\\s?(${SYMS})(?![A-Za-z])`, "g");
+function parseAmount(s) {
+  s = s.replace(/[\s  ]/g, "");
+  const m = s.match(/^(.*?)[.,](\d{1,2})$/);
+  return m ? +(m[1].replace(/[.,]/g, "") + "." + m[2]) : +s.replace(/[.,]/g, "");
+}
+function findMoney(line) {
+  const out = [];
+  for (const m of line.matchAll(MONEY_RE)) {
+    const sym = m[1] || m[4], amount = parseAmount(m[2] || m[3]);
+    if (amount > 0) out.push({ amount, code: SYM[sym] ?? "", text: m[0] });
+  }
+  return out;
+}
+
+const ALIASES = ITEMS.flatMap(i => i.alias.map(a => ({ id: i.id, re: new RegExp(`\\b${reEsc(a)}(?:e?s)?\\b`) , len: a.length })));
+// Text without numbers or "x8" marks, so "Lucky Egg x8" and "Lucky Egg x3" teach the same thing.
+const aliasKey = s => norm(s).replace(/\d[\d.,]*/g, " ").replace(/(^|\s)[x×](?=\s|$)/g, " ").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+function matchItem(seg) {
+  const k = aliasKey(seg);
+  if (k && alias[k]) return alias[k];
+  const n = " " + norm(seg).replace(/[^a-z0-9 ]/g, " ") + " ";
+  let best = null;
+  for (const a of ALIASES) {
+    const m = a.re.exec(n);
+    if (m && (!best || m.index < best.at || (m.index === best.at && a.len > best.len))) best = { id: a.id, at: m.index, len: a.len };
+  }
+  return best?.id || null;
+}
+function qtyOf(seg) {
+  const n = norm(seg);
+  const m = n.match(/(?:^|\s)[x×]\s?(\d[\d,.]*)/) || n.match(/(\d[\d,.]*)\s?[x×](?=\s|$)/) ||
+            n.match(/^(\d[\d,.]*)\s/) || n.match(/\s(\d[\d,.]*)$/);
+  return m ? parseInt(m[1].replace(/[,.]/g, ""), 10) || 1 : null;
+}
+// One line can hold several items: "3 Max Particle Pack + 3 Remote Raid Pass".
+// lineQty: a number the store showed on its own line just above this one.
+function itemsInLine(line, lineQty) {
+  const out = [];
+  const segs = line.split(/\s\+\s|,\s|;|\s&\s|\sand\s/i);
+  for (const seg of segs) {
+    const id = matchItem(seg);
+    if (id) out.push({ id, qty: qtyOf(seg) ?? (segs.length === 1 ? lineQty : null) ?? 1 });
+  }
+  return out;
+}
+const JUNK = /sign in|discount|first .*purchase|limited-time|can only be purchased|^popular$|days? left|hours? left|minutes? left|per account|web only|^buy\b|^limited time$|^items$|^poke ?coins$|^recommended|^daily bundles?$|^featured|^purchase|^new!?$|^best value|^most popular|bonus|^free$|^sale\b|% off|^view|^details|^mystery box|^\d+\s*[dhm]\b|^\W*$/;
+const SECTION = /^(recommended for you|limited time|items|poke ?coins|daily bundles?|featured|special offers?)$/;
+
+function mergeItems(list) {
+  const m = new Map();
+  for (const it of list) m.set(it.id, (m.get(it.id) || 0) + it.qty);
+  return [...m].map(([id, qty]) => ({ id, qty }));
+}
+// One product card's lines → { name, price, items, unknown }
+function parseBlock(lines) {
+  lines = lines.map(l => l.trim()).filter((l, i, a) => l && l !== a[i - 1]);
+  let price = null, qty = null, nums = 0;
+  const content = [];   // { text, qty }
+  for (const l of lines) {
+    if (JUNK.test(norm(l))) continue;   // also drops prices inside promo text
+    const ms = findMoney(l);
+    if (ms.length) {
+      const low = ms.reduce((a, b) => (b.amount < a.amount ? b : a));  // sale cards show the old price too
+      if (!price || low.amount < price.amount) price = low;
+      const rest = l.replace(MONEY_RE, "").trim();
+      if (rest.length > 2 && !JUNK.test(norm(rest))) content.push({ text: rest, qty: null });
+    } else if (/^\d[\d,.]*$/.test(l)) { qty = parseInt(l.replace(/[,.]/g, ""), 10); nums++; }   // "8" above "Lucky Egg"
+    else if (!JUNK.test(norm(l))) {
+      // Several numbers in a row are a box's item icons (no names in the text), not this line's quantity.
+      content.push({ text: l, qty: nums === 1 ? qty : null }); qty = null; nums = 0;
+    }
+  }
+  if (!content.length) return null;
+  const [first, ...rest] = content, name = first.text;
+  let items = [], unknown = [];
+  for (const l of rest) {
+    const found = itemsInLine(l.text, l.qty);
+    if (found.length) items.push(...found);
+    else if (l.text.length < 80) unknown.push(l.text);
+  }
+  if (!items.length) items = itemsInLine(name, first.qty);
+  // Two cards for the same product (a tile and its pop-up) shouldn't double up.
+  return { name: name.slice(0, 90), price, items: mergeItems(items), unknown };
+}
+// Whole-page text (pasted, or the bookmarklet's fallback) → blocks ending at each price.
+function blocksFromText(text) {
+  const out = [];
+  let acc = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.trim();
+    if (!l) continue;
+    if (SECTION.test(norm(l))) { acc = []; continue; }
+    acc.push(l);
+    if (findMoney(l).length) { const b = parseBlock(acc); if (b) out.push(b); acc = []; }
+  }
+  return out;
+}
+
+function importBlocks(blocks) {
+  const newPacks = [], newBundles = [], codes = {};
+  const seen = new Set();
+  for (const b of blocks) {
+    if (!b.price) continue;
+    const key = norm(b.name) + "|" + b.price.amount;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    codes[b.price.code] = (codes[b.price.code] || 0) + 1;
+    if (b.items.length === 1 && b.items[0].id === "coins") newPacks.push({ coins: b.items[0].qty, price: b.price.amount });
+    else newBundles.push({ id: Math.random().toString(36).slice(2, 9), name: b.name, price: b.price.amount, priceIn: "money",
+                           items: b.items, unknown: b.unknown, src: "store" });
+  }
+  if (!newPacks.length && !newBundles.length) return null;
+  const code = Object.entries(codes).sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (code) cur = code;
+  else if (code === "" && !DOLLARS.includes(cur)) cur = "USD";
+  if (newPacks.length) { packs = newPacks.sort((a, b) => a.coins - b.coins); if (!packs.some(p => p.coins === rateSel)) rateSel = "best"; }
+  bundles = [...newBundles, ...bundles.filter(b => b.src !== "store")];
+  importedAt = new Date().toISOString();
+  save();
+  return { packs: newPacks.length, bundles: newBundles.length };
+}
+
+/* ---------- Bookmarklet (runs on the store page, in the user's own signed-in browser) ----------
+   The store marks each product card with data-testid="sku-card.container-…"; each bundled item is an
+   icon (its name in the img alt) with a quantity. If the layout changes and no cards are marked,
+   guessCards() finds prices and takes the biggest box around each that holds only that price.
+   No // comments inside: on phones the code is pasted into an address bar, which drops line breaks. */
+function bookmarklet(target) {
+  var cards = [], tid = function (el, id) { return el.querySelector('[data-testid="sku-card.' + id + '"]'); };
+  document.querySelectorAll('[data-testid^="sku-card.container"]').forEach(function (card) {
+    var lines = [], n = tid(card, "name"), pr = tid(card, "cta.price-with-or-without-discount");
+    lines.push(n ? n.innerText.trim() : "");
+    card.querySelectorAll('[data-testid="sku-card.media.bundled-items-list.item"]').forEach(function (it) {
+      var img = it.querySelector("img"), q = tid(it, "media.bundled-items-list.item-quantity");
+      var name = ((img && img.alt) || "").trim(), qty = ((q ? q.innerText : it.innerText) || "").trim();
+      if (name) lines.push(name + (/^\d[\d,.]*$/.test(qty) ? " x" + qty : ""));
+    });
+    var sub = tid(card, "tag-sub-title");
+    if (sub) lines.push(sub.innerText);
+    lines.push(pr ? pr.innerText.replace(/\s+/g, " ") : "");
+    cards.push(lines.join("\n"));
+  });
+  if (!cards.length) cards = guessCards();
+  var data = JSON.stringify({ v: 1, cards: cards, all: (document.body.innerText || "").slice(0, 30000) });
+  var url = target + "#import=" + encodeURIComponent(data);
+  if (!window.open(url, "_blank")) location.href = url;
+
+  function guessCards() {
+  var re = /(?:[$€£¥₩₹₺₽₱฿]|zł|kr|Kč|Ft)\s?\d|\d\s?(?:€|zł|kr|₽|₺|Kč|Ft)(?![A-Za-z])|\b[A-Z]{3}\s?\d/;
+  var all = Array.prototype.slice.call(document.querySelectorAll("body *"));
+  var priceEls = all.filter(function (el) {
+    var t = el.innerText || "";
+    if (t.length > 40 || !re.test(t)) return false;
+    for (var i = 0; i < el.children.length; i++) if (re.test(el.children[i].innerText || "")) return false;
+    return true;
+  });
+  var cards = [], seen = new Set();
+  priceEls.forEach(function (el) {
+    var c = el;
+    while (c.parentElement && c.parentElement !== document.body) {
+      var p = c.parentElement, n = 0;
+      priceEls.forEach(function (q) { if (p.contains(q)) n++; });
+      if (n > 1 || (p.innerText || "").length > 1500) break;
+      c = p;
+    }
+    if (!seen.has(c)) { seen.add(c); cards.push(c.innerText); }
+  });
+  return cards;
+  }
+}
+const pageURL = location.origin + location.pathname;
+const bookmarkletHref = "javascript:" + encodeURIComponent(`(${bookmarklet.toString()})(${JSON.stringify(pageURL)})`);
+
+function importFromPayload(p) {
+  const blocks = (p.cards || []).map(t => parseBlock(t.split(/\r?\n/))).filter(Boolean);
+  // Product cards first; the whole page's text only if no card had a price.
+  return importBlocks(blocks.some(b => b.price) ? blocks : blocksFromText(p.all || ""));
+}
+
+/* ---------- Value of a bundle ---------- */
+function valueOf(b) {
+  const pc = perCoin();
+  let coins = 0, ignoredCoins = 0, guessed = false;
+  const unpriced = [];
+  for (const it of b.items) {
+    const c = coinsOf(it.id) * it.qty;
+    if (ignore.has(it.id)) { ignoredCoins += c; continue; }
+    coins += c;
+    if (!coinsOf(it.id)) unpriced.push(ITEM[it.id]?.name || it.id);
+    else if (ITEM[it.id]?.src === "est" && prices[it.id] == null) guessed = true;
+  }
+  const priceMoney = b.priceIn === "coins" ? b.price * pc : b.price;
+  const worth = coins * pc;
+  return { coins, ignoredCoins, worth, priceMoney, priceCoins: pc ? priceMoney / pc : 0,
+           ratio: priceMoney ? worth / priceMoney : 0, guessed, unpriced };
+}
+
+/* ---------- Bundles tab ---------- */
+function rateLine() {
+  const p = chosenPack();
+  if (!p) return `<div class="rate">Add your coin pack prices on the <button class="linkbtn" data-tab="coins">PokéCoins</button> tab first.</div>`;
+  return `<div class="rate">1 PokéCoin = <b>${money(p.price / p.coins, 4)}</b> (from the ${coinFmt(p.coins)} coin pack at ${money(p.price)}) ·
+    <button class="linkbtn" data-tab="coins">change</button></div>`;
+}
+function bundleHTML(b) {
+  const v = valueOf(b);
+  const pct = Math.round(v.ratio * 100);
+  const verdict = !v.coins ? "" : v.unpriced.length && v.ratio < 1.05 ? `<span class="verdict v-even">${pct}% · missing prices</span>`
+    : v.ratio >= 1.05 ? `<span class="verdict v-good">${pct}% · good deal</span>`
+    : v.ratio >= 0.85 ? `<span class="verdict v-even">${pct}% · about even</span>` : `<span class="verdict v-poor">${pct}% · poor value</span>`;
+  const pc = perCoin();
+  const rows = b.items.map(it => {
+    const i = ITEM[it.id] || { name: it.id }, ign = ignore.has(it.id), c = coinsOf(it.id) * it.qty;
+    const est = i.src === "est" && prices[it.id] == null ? ` <span class="est">≈</span>` : "";
+    return `<li class="${ign ? "ign" : ""}"><span class="n"><span class="q">${it.qty.toLocaleString()}×</span>${esc(i.name)}${est}</span>
+      <span class="v">${c ? `${coinFmt(c)} coins · ${money(c * pc)}` : "no price"}</span>
+      <button data-ign="${it.id}">${ign ? "Count it" : "Don't care"}</button></li>`;
+  }).join("");
+  return `<div class="bundle ${v.ratio >= 1.05 && v.coins ? "good" : ""}">
+    <div class="b-top"><div class="b-name">${esc(b.name)}<small>${b.src === "manual" ? "Added by you" : "From the store"}</small></div>${verdict}</div>
+    <div class="b-nums">
+      <div><b>${money(v.priceMoney)}</b><span>${b.priceIn === "coins" ? `${coinFmt(b.price)} coins` : "price"}</span></div>
+      <div><b>${money(v.worth)}</b><span>worth to you</span></div>
+      <div><b>${coinFmt(v.priceCoins)}</b><span>price in coins</span></div>
+    </div>
+    ${b.items.length ? `<ul class="items">${rows}</ul>` : `<p class="warn">No items recognised yet. Tap Edit to add what's inside.</p>`}
+    ${v.ignoredCoins ? `<p class="intro" style="margin:6px 0 0">Not counting ${money(v.ignoredCoins * pc)} of items you don't care about.</p>` : ""}
+    ${v.guessed ? `<p class="intro" style="margin:4px 0 0">≈ = not sold for coins in-game, so its price is a guess. Change it on the Items tab.</p>` : ""}
+    ${v.unpriced.length ? `<p class="warn">No coin price for ${esc(v.unpriced.join(", "))}. Set one on the Items tab.</p>` : ""}
+    ${b.unknown?.length ? `<p class="warn">${b.unknown.length} line${b.unknown.length > 1 ? "s" : ""} not recognised. Tap Edit to say what ${b.unknown.length > 1 ? "they are" : "it is"}.</p>` : ""}
+    <div class="b-foot"><button class="mini" data-edit="${b.id}">✎ Edit</button><button class="mini" data-del="${b.id}">✕ Remove</button></div>
+  </div>`;
+}
+function bundlesHTML() {
+  const list = [...bundles];
+  if (sortBy === "value") list.sort((a, b) => valueOf(b).ratio - valueOf(a).ratio);
+  const ign = [...ignore].filter(id => ITEM[id]);
+  return `<p class="intro">What each Web Store bundle is worth in your currency: the items' in-game coin prices,
+      paid for with coins at your coin pack's rate. Items you mark <b>Don't care</b> count as worth nothing, in every bundle.</p>
+    ${rateLine()}
+    <div class="row"><button class="big" id="importBtn">⬇ Import from the store</button>
+      <button class="chip" id="addBtn">+ Add a bundle</button></div>
+    ${importedAt ? `<p class="intro">Last imported ${new Date(importedAt).toLocaleString()}. Daily bundles change at midnight.</p>` : ""}
+    ${ign.length ? `<div class="ignored"><span class="muted">Don't care about:</span>${ign.map(id =>
+      `<button class="chip" data-ign="${id}" title="Count it again">${esc(ITEM[id].name)} ✕</button>`).join("")}</div>` : ""}
+    ${list.length ? `<div class="row"><span class="muted" style="font-size:13px">Order:</span>
+        <button class="chip" data-sort="value" aria-pressed="${sortBy === "value"}">Best value first</button>
+        <button class="chip" data-sort="store" aria-pressed="${sortBy === "store"}">Store order</button></div>
+      ${list.map(bundleHTML).join("")}`
+      : `<div class="empty">No bundles yet.<br>Tap <b>Import from the store</b> to read the deals you can see,
+         including your personalised ones once you're signed in there.</div>`}`;
+}
+
+/* ---------- PokéCoins tab ---------- */
+function coinsHTML() {
+  const best = ratedPacks().reduce((a, b) => (!a || b.price / b.coins < a.price / a.coins ? b : a), null);
+  const chosen = chosenPack();
+  const opts = [...new Set([...CURRENCIES, cur])].map(c => `<option ${c === cur ? "selected" : ""}>${c}</option>`).join("");
+  return `<p class="intro">Coin pack prices set what one PokéCoin is worth to you. Importing from the store fills these in
+      with your own prices. Pick the pack you'd actually buy: the biggest pack makes bundles look worst, the smallest makes them look best.</p>
+    <div class="row">Currency: <select id="cur">${opts}</select></div>
+    <table class="tbl"><tr><th>Coins</th><th>Price</th><th>Per coin</th><th></th></tr>
+      ${packs.map((p, k) => `<tr><td><input type="number" min="1" data-pack="${k}" data-f="coins" value="${p.coins}"></td>
+        <td><input type="number" min="0" step="0.01" data-pack="${k}" data-f="price" value="${p.price}"></td>
+        <td>${p.coins && p.price ? money(p.price / p.coins, 4) : "–"}${p === best ? ` <span class="est">best</span>` : ""}</td>
+        <td><button class="chip" data-use="${p.coins}" aria-pressed="${p === chosen && rateSel !== "best"}">Use</button>
+            <button class="mini" data-delpack="${k}" aria-label="Remove pack">✕</button></td></tr>`).join("")}
+    </table>
+    <div class="row" style="margin-top:8px">
+      <button class="chip" data-use="best" aria-pressed="${rateSel === "best"}">Always use the best rate</button>
+      <button class="chip" id="addPack">+ Add pack</button>
+      <button class="chip" id="resetPacks">Reset to US store prices</button></div>`;
+}
+
+/* ---------- Items tab ---------- */
+function itemsHTML() {
+  const groups = Object.keys(ITEM_GROUPS);
+  return `<p class="intro">Coin price for one of each item, at the smallest pack in the in-game shop.
+      <span class="est">≈</span> = not sold for coins, so it's a guess: change it to what it's worth to you.
+      Untick anything you don't care about and it counts as worth nothing in every bundle.</p>
+    <div class="row">${groups.map(g => {
+      const ids = ITEMS.filter(i => i.group === g).map(i => i.id);
+      const all = ids.every(id => ignore.has(id));
+      return `<button class="chip" data-group="${g}" aria-pressed="${all}">${all ? "✕ " : ""}${ITEM_GROUPS[g]}</button>`;
+    }).join("")}</div>
+    <p class="intro">Tap a group to ignore all of it (highlighted = ignored).</p>
+    <table class="tbl"><tr><th>Count?</th><th>Item</th><th>Coins each</th></tr>
+      ${ITEMS.map(i => `<tr class="${ignore.has(i.id) ? "off" : ""}">
+        <td><input type="checkbox" data-count="${i.id}" ${ignore.has(i.id) ? "" : "checked"} aria-label="Count ${esc(i.name)}"></td>
+        <td>${esc(i.name)}${i.src === "est" && prices[i.id] == null ? ` <span class="est">≈</span>` : ""}</td>
+        <td><input type="number" min="0" step="any" data-price="${i.id}" value="${coinsOf(i.id)}"></td></tr>`).join("")}
+    </table>
+    <div class="row" style="margin-top:8px"><button class="chip" id="resetPrices">Reset prices</button></div>`;
+}
+
+/* ---------- Dialogs ---------- */
+const dlg = $("dlg");
+function openImport() {
+  dlg.innerHTML = `<form class="pe-form" method="dialog">
+    <div class="pe-head"><div>Import from the store<small>Reads the page in your own browser. Your sign-in never comes here.</small></div>
+      <button class="mini" value="close">✕</button></div>
+    <p class="pe-hint"><b>On a computer</b></p>
+    <ol class="steps">
+      <li>Drag this button to your bookmarks bar: <a class="bm" id="bm" href="#">GO Store Value</a></li>
+      <li>Open <a href="${STORE_URL}" target="_blank" rel="noopener">the Web Store</a> and sign in to see your personalised bundles.</li>
+      <li>Click <b>GO Store Value</b> in your bookmarks. This page opens with the deals filled in.</li>
+    </ol>
+    <p class="pe-hint">On a phone: <button type="button" class="linkbtn" id="copyBm">copy the bookmark code</button>, save any page as a bookmark,
+      edit it and paste the code as its address. Then on the store, type the bookmark's name in the address bar and tap it.</p>
+    <p class="pe-hint"><b>Or paste the page</b>: on the store, select all, copy, and paste here.</p>
+    <textarea id="paste" placeholder="Paste the store page text"></textarea>
+    <button type="button" class="big" id="doPaste">Read pasted text</button>
+  </form>`;
+  $("bm").href = bookmarkletHref;
+  $("bm").onclick = e => { e.preventDefault(); toast("Drag it to your bookmarks bar instead of clicking"); };
+  $("copyBm").onclick = async () => {
+    try { await navigator.clipboard.writeText(decodeURIComponent(bookmarkletHref)); toast("Bookmark code copied"); }
+    catch { toast("Couldn't copy"); }
+  };
+  $("doPaste").onclick = () => {
+    const r = importBlocks(blocksFromText($("paste").value));
+    if (!r) { toast("No prices found in that text"); return; }
+    dlg.close(); done(r);
+  };
+  dlg.showModal();
+}
+function done(r) {
+  tab = "bundles"; render();
+  toast(`Imported ${r.bundles} bundle${r.bundles === 1 ? "" : "s"}${r.packs ? ` and ${r.packs} coin packs` : ""}`);
+}
+
+const itemOptions = sel => `<option value="">Choose an item…</option>` +
+  ITEMS.map(i => `<option value="${i.id}" ${i.id === sel ? "selected" : ""}>${esc(i.name)}</option>`).join("");
+function openEdit(id) {
+  const orig = bundles.find(b => b.id === id);
+  const b = orig ? JSON.parse(JSON.stringify(orig)) : { id: Math.random().toString(36).slice(2, 9), name: "", price: 0, priceIn: "money", items: [], unknown: [], src: "manual" };
+  const draw = () => {
+    dlg.innerHTML = `<form class="pe-form" method="dialog" id="ef">
+      <div class="pe-head"><div>${orig ? "Edit bundle" : "Add a bundle"}<small>Also handy for in-game boxes priced in coins.</small></div>
+        <button class="mini" value="close">✕</button></div>
+      <label>Name<input type="text" id="eName" value="${esc(b.name)}"></label>
+      <div class="pe-row2"><label>Price<input type="number" id="ePrice" min="0" step="0.01" value="${b.price || ""}"></label>
+        <label>Paid in<select id="eIn"><option value="money" ${b.priceIn === "money" ? "selected" : ""}>${cur}</option>
+          <option value="coins" ${b.priceIn === "coins" ? "selected" : ""}>PokéCoins</option></select></label></div>
+      <p class="pe-hint">What's inside</p>
+      ${b.items.map((it, k) => `<div class="it-row"><select data-k="${k}" class="eItem">${itemOptions(it.id)}</select>
+        <input type="number" min="1" class="eQty" data-k="${k}" value="${it.qty}" aria-label="How many">
+        <button type="button" class="mini" data-rm="${k}" aria-label="Remove item">✕</button></div>`).join("")}
+      <button type="button" class="chip" id="eAdd">+ Add item</button>
+      ${b.unknown.length ? `<p class="pe-hint warn">Lines that weren't recognised. Say what each is and it'll be remembered for next time.</p>
+        ${b.unknown.map((u, k) => `<div class="it-row"><span style="font-size:14px">${esc(u)}</span>
+          <select data-u="${k}" class="eMap" style="grid-column: span 1">${itemOptions("")}</select>
+          <button type="button" class="mini" data-skip="${k}" aria-label="Not an item">✕</button></div>`).join("")}` : ""}
+      <div class="btnrow" style="justify-content:flex-end"><button class="big" value="save" id="eSave">Save</button></div>
+    </form>`;
+    const f = $("ef");
+    const sync = () => {
+      b.name = $("eName").value.trim(); b.price = +$("ePrice").value || 0; b.priceIn = $("eIn").value;
+      f.querySelectorAll(".eItem").forEach(s => b.items[+s.dataset.k].id = s.value);
+      f.querySelectorAll(".eQty").forEach(s => b.items[+s.dataset.k].qty = Math.max(1, +s.value || 1));
+    };
+    $("eAdd").onclick = () => { sync(); b.items.push({ id: "", qty: 1 }); draw(); };
+    f.querySelectorAll("[data-rm]").forEach(x => x.onclick = () => { sync(); b.items.splice(+x.dataset.rm, 1); draw(); });
+    f.querySelectorAll("[data-skip]").forEach(x => x.onclick = () => { sync(); b.unknown.splice(+x.dataset.skip, 1); draw(); });
+    f.querySelectorAll(".eMap").forEach(s => s.onchange = () => {
+      sync();
+      const text = b.unknown[+s.dataset.u];
+      const k = aliasKey(text);
+      if (k) alias[k] = s.value;
+      b.items.push({ id: s.value, qty: qtyOf(text) });
+      b.unknown.splice(+s.dataset.u, 1);
+      draw();
+    });
+    $("eSave").onclick = e => {
+      sync();
+      if (!b.name) { e.preventDefault(); $("eName").focus(); return; }
+      b.items = mergeItems(b.items.filter(it => it.id));
+      if (orig) Object.assign(orig, b); else bundles.unshift(b);
+      save(); render();
+    };
+  };
+  draw();
+  dlg.showModal();
+}
+
+/* ---------- Page ---------- */
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2200);
+}
+function render() {
+  store.set("sv-tab", tab);
+  document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab === tab));
+  $("main").innerHTML = tab === "coins" ? coinsHTML() : tab === "items" ? itemsHTML() : bundlesHTML();
+}
+function toggleIgnore(id) {
+  if (ignore.has(id)) { ignore.delete(id); toast(`Counting ${ITEM[id].name} again`); }
+  else { ignore.add(id); toast(`Ignoring ${ITEM[id].name} in every bundle`); }
+  save(); render();
+}
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("button, a");
+  if (!t) return;
+  const d = t.dataset;
+  if (d.tab) { tab = d.tab; render(); window.scrollTo(0, 0); }
+  else if (d.ign) toggleIgnore(d.ign);
+  else if (d.edit) openEdit(d.edit);
+  else if (d.del) { bundles = bundles.filter(b => b.id !== d.del); save(); render(); }
+  else if (d.sort) { sortBy = d.sort; save(); render(); }
+  else if (d.use) { rateSel = d.use === "best" ? "best" : +d.use; save(); render(); }
+  else if (d.delpack) { packs.splice(+d.delpack, 1); save(); render(); }
+  else if (d.group) {
+    const ids = ITEMS.filter(i => i.group === d.group).map(i => i.id);
+    const all = ids.every(id => ignore.has(id));
+    ids.forEach(id => all ? ignore.delete(id) : ignore.add(id));
+    save(); render();
+  }
+  else if (t.id === "importBtn") openImport();
+  else if (t.id === "addBtn") openEdit(null);
+  else if (t.id === "addPack") { packs.push({ coins: 0, price: 0 }); save(); render(); }
+  else if (t.id === "resetPacks") { packs = DEFAULT_PACKS.map(p => ({ ...p })); cur = "USD"; rateSel = "best"; save(); render(); }
+  else if (t.id === "resetPrices") { prices = {}; save(); render(); }
+});
+document.addEventListener("change", e => {
+  const t = e.target, d = t.dataset;
+  if (t.id === "cur") { cur = t.value; save(); render(); }
+  else if (d.pack) { packs[+d.pack][d.f] = +t.value || 0; save(); render(); }
+  else if (d.price) { const v = +t.value; if (v === ITEM[d.price].coins || t.value === "") delete prices[d.price]; else prices[d.price] = v; save(); render(); }
+  else if (d.count) toggleIgnore(d.count);
+});
+
+// Arriving from the bookmarklet: the store's text is in the #import= part of the address (never sent to a server).
+if (location.hash.startsWith("#import=")) {
+  let r = null;
+  try { r = importFromPayload(JSON.parse(decodeURIComponent(location.hash.slice(8)))); } catch {}
+  history.replaceState(null, "", location.pathname);
+  tab = "bundles";
+  render();
+  toast(r ? `Imported ${r.bundles} bundles${r.packs ? ` and ${r.packs} coin packs` : ""}` : "Couldn't find any deals on that page");
+} else render();
+</script>
+</body>
+</html>

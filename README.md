@@ -8,10 +8,11 @@ https://honeycrisp2.github.io/go-tools/
 | `boss.html` | Search a raid boss: weaknesses, resistances and best attackers |
 | `type-chart.html` | Full type chart with pinned headers, Fit mode for landscape / pop-up windows |
 | `dual-type.html` | Combined weaknesses for one or two types |
+| `store-value.html` | What each Web Store bundle is worth in your currency, from your coin pack prices; ignore items you don't want |
 | `search.html` | Build, save and copy Pokémon storage search strings, plus PvP clean-up searches |
 
 Everything is plain HTML/CSS/JS with no build step. Shared pieces: `styles.css`,
-`types.js` (type chart + helpers), `editor.js` (pop-up for fixing one of your Pokémon), `pvp.js` (PvP clean-up ranges), `gamedata.js` (generated), `sw.js` (offline cache),
+`types.js` (type chart + helpers), `editor.js` (pop-up for fixing one of your Pokémon), `pvp.js` (PvP clean-up ranges), `store-items.js` (item coin prices for Store Value, edited by hand), `gamedata.js` (generated), `sw.js` (offline cache),
 `manifest.webmanifest` (install as an app).
 
 ## Updating the Pokémon / move data
