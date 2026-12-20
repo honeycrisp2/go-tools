@@ -1,12 +1,11 @@
 {
- "updated": "2026-12-15T07:45:49Z",
+ "updated": "2026-12-20T15:43:18Z",
  "country": "US",
  "currency": "USD",
  "skus": [
   {"sku":"web-event-pass-plusrank-december-26","name":"GO Pass Deluxe: December + 10 Ranks","cat":"LIMITED_TIME","price":9.99,"currency":"USD","orig":9.99,"coins":0,"items":[["BADGE_EVENT_0255",1,"GO Pass Deluxe: December"],["ITEM_EVENT_PASS_POINT_MONTHLY_01",1000," + 10 Ranks"],["ITEM_ULTRA_BALL",10,"Ultra Ball"],["ITEM_MAX_REVIVE",5,"Max Revive"],["ITEM_PAID_RAID_TICKET",2,"Premium Battle Pass"],["ITEM_MAX_POTION",5,"Max Potion"]]},
   {"sku":"web-event-pass-plusrank-december-26-ultra","name":"GO Pass Deluxe: December Ultra Box","cat":"LIMITED_TIME","price":14.99,"currency":"USD","orig":14.99,"coins":0,"items":[["BADGE_EVENT_0255",1,"GO Pass Deluxe: December"],["ITEM_EVENT_PASS_POINT_MONTHLY_01",1000," + 10 Ranks"],["ITEM_ULTRA_BALL",20,"Ultra Ball"],["ITEM_MAX_REVIVE",10,"Max Revive"],["ITEM_PAID_RAID_TICKET",5,"Premium Battle Pass"],["ITEM_MAX_POTION",10,"Max Potion"]]},
   {"sku":"web-event-pass-base-december-26","name":"GO Pass Deluxe: December","cat":"LIMITED_TIME","price":7.99,"currency":"USD","orig":7.99,"coins":0,"items":[["BADGE_EVENT_0255",1,"GO Pass Deluxe: December"],["ITEM_ULTRA_BALL",10,"Ultra Ball"],["ITEM_MAX_REVIVE",5,"Max Revive"],["ITEM_PAID_RAID_TICKET",1,"Premium Battle Pass"],["ITEM_MAX_POTION",5,"Max Potion"]]},
-  {"sku":"web-armored-mewtwo-raid-ticket-box","name":"Clone Special Raid Day Ultra Ticket Box","cat":"LIMITED_TIME","price":4.99,"currency":"USD","orig":4.99,"coins":0,"items":[["ITEM_EVENT_TICKET_S25_2026_03",1,"Clone Special Raid Day Ticket"],["ITEM_PAID_RAID_TICKET",1,"Premium Battle Pass"]]},
   {"sku":"web-gotour-27-ticket-box","name":"Pokémon GO Tour 2027 Ultra Ticket Box","cat":"LIMITED_TIME","price":14.99,"currency":"USD","orig":14.99,"coins":0,"items":[["ITEM_EVENT_TICKET_S25_2026_16",1,"Pokémon GO Tour 2027 Ticket"],["ITEM_PAID_RAID_TICKET",1,"Premium Battle Pass"],["ITEM_INCUBATOR_BASIC",1,"Egg Incubator"]]},
   {"sku":"web-luckyegg-bundle-8","name":"Lucky Egg","cat":"ITEMS","price":4.99,"currency":"USD","orig":4.99,"coins":0,"items":[["ITEM_LUCKY_EGG",8,"Lucky Egg"]]},
   {"sku":"web-starpiece-bundle","name":"Star Piece","cat":"ITEMS","price":5.99,"currency":"USD","orig":5.99,"coins":0,"items":[["ITEM_STAR_PIECE",8,"Star Piece"]]},
